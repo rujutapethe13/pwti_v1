@@ -35,28 +35,13 @@ function extractCellValueText(value: unknown, valueText: string | null): string 
   return valueText ?? "";
 }
 
-const ALIAS_GROUPS: Record<string, string[]> = {
-  lotto: ["lotto"],
-  safari: ["safari", "safari select", "safari-genie", "safari genie"],
-  levis: ["levis", "levi's", "levis strauss & co", "levis strauss and co"],
-  labbada: ["labada", "labbada"],
-  bioweaves: ["bioweave", "bioweaves"],
-  "nasher miles": ["nasher mile", "nasher miles"],
-  "papa don't preach": ["papa don,t peach", "papa dont peach", "papa don't preach"],
-  "house of kinder": ["house of kinder", "house & kinder", "house and kinder"],
-};
-
-function applyAliasGroup(normalized: string): string {
-  for (const [canonical, aliases] of Object.entries(ALIAS_GROUPS)) {
-    if (aliases.some((a) => normalizeClientName(a) === normalized)) {
-      return canonical;
-    }
-  }
-  return normalized;
-}
-
 function toTitleCase(name: string): string {
-  const overrides: Record<string, string> = { "house of kinder": "House of Kinder" };
+  const overrides: Record<string, string> = {
+    "house of kinder": "House of Kinder",
+    "levi's": "Levi's",
+    "nasher miles": "Nasher Miles",
+    "papa don't preach": "Papa Don't Preach",
+  };
   const lower = name.toLowerCase().trim();
   if (overrides[lower]) return overrides[lower];
   return name
@@ -81,11 +66,6 @@ export interface ClientListResult {
   clients: ClientListEntry[];
   totalClients: number;
   jobsWithoutClient: number;
-  possibleDuplicates: Array<{
-    canonicalName: string;
-    similarTo: string;
-    similarity: number;
-  }>;
   excludedValues?: Array<{ name: string; reason: string }>;
 }
 
@@ -196,8 +176,6 @@ async function fetchClientColumnsForBoards(
     }
   }
 
-  // Fallback: if a board has no client-typed column but its primary column
-  // label looks like a client/company field, treat the primary as the client column.
   if (primaryByBoard) {
     for (const [boardId, primary] of primaryByBoard.entries()) {
       if (clientColByBoard.has(boardId)) continue;
@@ -296,167 +274,6 @@ async function fetchJobTypeValuesForBoards(
   return values;
 }
 
-async function fetchRecordsAndCellValues(
-  boardIds: string[],
-  primaryByBoard?: Map<string, { id: string; label: string; type: string }>,
-): Promise<Map<string, Array<{ recordId: string; title: string; clientValue: string | null }>>> {
-  if (boardIds.length === 0) return new Map();
-
-  const supabase = await createServiceClient();
-
-  const { data: recordsData, error: recordsError } = await supabase
-    .from("records")
-    .select("id, board_id, title, status")
-    .in("board_id", boardIds)
-    .eq("status", "active")
-    .is("archived_at", null);
-
-  if (recordsError) {
-    console.error("Failed to fetch records:", recordsError);
-    throw recordsError;
-  }
-
-  const recordsByBoard = new Map<string, Array<{ recordId: string; title: string; clientValue: string | null }>>();
-  for (const row of (recordsData ?? [])) {
-    const boardId = String(row.board_id);
-    if (!recordsByBoard.has(boardId)) {
-      recordsByBoard.set(boardId, []);
-    }
-    recordsByBoard.get(boardId)!.push({
-      recordId: String(row.id),
-      title: String(row.title ?? "Untitled"),
-      clientValue: null,
-    });
-  }
-
-  const allRecordIds = (recordsData ?? []).map((r) => String(r.id));
-  if (allRecordIds.length === 0) return recordsByBoard;
-
-  const { data: cellsData, error: cellsError } = await supabase
-    .from("cell_values")
-    .select("record_id, column_id, value, value_text")
-    .in("record_id", allRecordIds);
-
-  if (cellsError) {
-    console.error("Failed to fetch cell values:", cellsError);
-    throw cellsError;
-  }
-
-  const clientColByBoard = await fetchClientColumnsForBoards(boardIds, primaryByBoard);
-
-  const cellMap = new Map<string, Map<string, { value: unknown; valueText: string | null }>>();
-  for (const row of (cellsData ?? [])) {
-    const recordId = String(row.record_id);
-    const columnId = String(row.column_id);
-    if (!cellMap.has(recordId)) {
-      cellMap.set(recordId, new Map());
-    }
-    cellMap.get(recordId)!.set(columnId, {
-      value: row.value ?? null,
-      valueText: String(row.value_text ?? ""),
-    });
-  }
-
-  for (const [boardId, records] of recordsByBoard.entries()) {
-    const clientColId = clientColByBoard.get(boardId);
-    if (!clientColId) continue;
-
-    for (const record of records) {
-      const cells = cellMap.get(record.recordId);
-      if (!cells) continue;
-
-      const cell = cells.get(clientColId);
-      if (!cell) continue;
-
-      let clientValue: string | null = null;
-      if (cell.value !== null && cell.value !== undefined) {
-        if (typeof cell.value === "string") {
-          clientValue = cell.value;
-        } else if (typeof cell.value === "object" && cell.value !== null) {
-          const obj = cell.value as Record<string, unknown>;
-          clientValue = String(obj.label ?? obj.name ?? obj.text ?? obj.title ?? obj.value ?? "");
-        } else {
-          clientValue = String(cell.value);
-        }
-      } else if (cell.valueText && cell.valueText.trim()) {
-        clientValue = cell.valueText.trim();
-      }
-
-      if (clientValue && clientValue.trim()) {
-        record.clientValue = clientValue.trim();
-      }
-    }
-  }
-
-  return recordsByBoard;
-}
-
-function findSimilarCanonical(existingCanonicals: string[], candidate: string): { name: string; similarity: number } | null {
-  let best: { name: string; similarity: number } | null = null;
-  const candidateNorm = normalizeClientName(candidate);
-
-  for (const existing of existingCanonicals) {
-    const existingNorm = normalizeClientName(existing);
-
-    if (candidateNorm === existingNorm) {
-      return { name: existing, similarity: 1 };
-    }
-
-    if (candidateNorm.length >= 3 && existingNorm.length >= 3) {
-      if (candidateNorm.startsWith(existingNorm) || existingNorm.startsWith(candidateNorm)) {
-        const similarity = Math.min(candidateNorm.length, existingNorm.length) / Math.max(candidateNorm.length, existingNorm.length);
-        if (!best || similarity > best.similarity) {
-          best = { name: existing, similarity };
-        }
-      }
-    }
-
-    const dist = editDistance(candidateNorm, existingNorm);
-    const maxLen = Math.max(candidateNorm.length, existingNorm.length);
-    if (maxLen > 0) {
-      const similarity = 1 - dist / maxLen;
-      if (similarity > 0.7 && (!best || similarity > best.similarity)) {
-        best = { name: existing, similarity };
-      }
-    }
-  }
-
-  return best;
-}
-
-function editDistance(a: string, b: string): number {
-  if (a === b) return 0;
-  if (!a.length) return b.length;
-  if (!b.length) return a.length;
-
-  const m = a.length;
-  const n = b.length;
-  let prev = Array.from({ length: n + 1 }, (_, j) => j);
-
-  for (let i = 1; i <= m; i++) {
-    const curr = [i];
-    for (let j = 1; j <= n; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
-    }
-    prev = curr;
-  }
-  return prev[n];
-}
-
-function splitMixedClientValue(value: string, jobTypeValues: Set<string>): string {
-  const norm = normalizeClientName(value);
-  for (const jt of jobTypeValues) {
-    if (!jt) continue;
-    if (norm === jt) return value;
-    if (norm.endsWith(" " + jt)) {
-      const brand = norm.slice(0, norm.length - jt.length).trim();
-      if (brand.length >= 2) return toTitleCase(brand);
-    }
-  }
-  return value;
-}
-
 async function computeClientList(organizationId: string): Promise<ClientListResult> {
   const boards = await fetchAllActiveBoards(organizationId);
   const boardIds = boards.map((b) => b.id);
@@ -466,16 +283,6 @@ async function computeClientList(organizationId: string): Promise<ClientListResu
   ]));
   const jobTypeValues = await fetchJobTypeValuesForBoards(boardIds, primaryByBoard);
   const liveScope = await getLiveJobScope(organizationId);
-  const recordsByBoard = new Map<string, Array<{ recordId: string; title: string; clientValue: string | null }>>();
-  for (const job of liveScope.jobs) {
-    const records = recordsByBoard.get(job.board_id) ?? [];
-    records.push({
-      recordId: job.record_id,
-      title: job.title,
-      clientValue: job.client_display ?? job.client_raw,
-    });
-    recordsByBoard.set(job.board_id, records);
-  }
 
   const clientMap = new Map<string, {
     canonicalName: string;
@@ -488,41 +295,56 @@ async function computeClientList(organizationId: string): Promise<ClientListResu
   }>();
 
   let jobsWithoutClient = 0;
+  const unmatchedClients = new Map<string, { rawName: string; count: number; boards: Map<string, { boardId: string; boardName: string; jobCount: number }> }>();
 
-  for (const board of boards) {
-    const records = recordsByBoard.get(board.id) ?? [];
-    for (const record of records) {
-      if (record.clientValue && record.clientValue.trim()) {
-        const resolvedClientValue = splitMixedClientValue(record.clientValue.trim(), jobTypeValues);
-        const normalized = applyAliasGroup(normalizeClientName(resolvedClientValue));
-        const existing = clientMap.get(normalized);
+  for (const job of liveScope.jobs) {
+    const board = boards.find((b) => b.id === job.board_id);
+    if (!board) continue;
 
-        if (existing) {
-           existing.aliases.add(resolvedClientValue);
-           existing.jobCount += 1;
-          const boardEntry = existing.boards.get(board.id);
-          if (boardEntry) {
-            boardEntry.jobCount += 1;
-          } else {
-            existing.boards.set(board.id, { boardId: board.id, boardName: board.name, jobCount: 1 });
-          }
+    if (job.client_id && job.canonical_client_name) {
+      const key = job.client_id;
+      const existing = clientMap.get(key);
+      const displayName = job.canonical_client_name;
+      const rawName = job.client_raw ?? job.canonical_client_name;
+
+      if (existing) {
+        existing.aliases.add(rawName);
+        existing.jobCount += 1;
+        const boardEntry = existing.boards.get(board.id);
+        if (boardEntry) {
+          boardEntry.jobCount += 1;
         } else {
-           clientMap.set(normalized, {
-             canonicalName: normalized,
-             displayName: toTitleCase(resolvedClientValue),
-             aliases: new Set([resolvedClientValue]),
-             id: null,
-            jobCount: 1,
-            boards: new Map([[board.id, { boardId: board.id, boardName: board.name, jobCount: 1 }]]),
-            status: "Lead",
-          });
+          existing.boards.set(board.id, { boardId: board.id, boardName: board.name, jobCount: 1 });
         }
       } else {
-        jobsWithoutClient += 1;
+        clientMap.set(key, {
+          canonicalName: job.canonical_client_name,
+          displayName: toTitleCase(job.canonical_client_name),
+          aliases: new Set([rawName]),
+          id: job.client_id,
+          jobCount: 1,
+          boards: new Map([[board.id, { boardId: board.id, boardName: board.name, jobCount: 1 }]]),
+          status: "Lead",
+        });
       }
+    } else if (job.client_raw && job.client_raw.trim()) {
+      jobsWithoutClient += 1;
+      const normalizedRaw = normalizeClientName(job.client_raw);
+      const unmatched = unmatchedClients.get(normalizedRaw) ?? { rawName: job.client_raw, count: 0, boards: new Map() };
+      unmatched.count += 1;
+      const boardEntry = unmatched.boards.get(board.id);
+      if (boardEntry) {
+        boardEntry.jobCount += 1;
+      } else {
+        unmatched.boards.set(board.id, { boardId: board.id, boardName: board.name, jobCount: 1 });
+      }
+      unmatchedClients.set(normalizedRaw, unmatched);
+    } else {
+      jobsWithoutClient += 1;
     }
   }
 
+  let normalizedToClientId: Map<string, string> | null = null;
   try {
     if (organizationId) {
       const supabase = await createServiceClient();
@@ -549,23 +371,36 @@ async function computeClientList(organizationId: string): Promise<ClientListResu
       for (const registryClient of registry ?? []) {
         const rawName = String(registryClient.canonical_name ?? "").trim();
         if (!rawName) continue;
-        const normalized = applyAliasGroup(normalizeClientName(rawName));
-        const existing = clientMap.get(normalized);
-        const registryAliases = aliasesByClient.get(String(registryClient.id)) ?? [];
+        const registryId = String(registryClient.id);
+        const existing = clientMap.get(registryId);
+        const registryAliases = aliasesByClient.get(registryId) ?? [];
         if (existing) {
-          existing.id ??= String(registryClient.id);
+          existing.id ??= registryId;
           existing.aliases.add(rawName);
           for (const alias of registryAliases) existing.aliases.add(alias);
         } else {
-          clientMap.set(normalized, {
-            canonicalName: normalized,
+          clientMap.set(registryId, {
+            canonicalName: rawName,
             displayName: toTitleCase(rawName),
             aliases: new Set([rawName, ...registryAliases]),
-            id: String(registryClient.id),
+            id: registryId,
             jobCount: 0,
             boards: new Map(),
             status: "Lead",
           });
+        }
+      }
+
+      // Build a reverse map from normalized alias/canonical name → clientId so that
+      // unmatched board rows that match an alias merge into the existing client
+      // instead of appearing as their own client entry in the dropdown.
+      normalizedToClientId = new Map<string, string>();
+      for (const registryClient of registry ?? []) {
+        const registryId = String(registryClient.id);
+        const rawName = String(registryClient.canonical_name ?? "").trim();
+        if (rawName) normalizedToClientId.set(normalizeClientName(rawName), registryId);
+        for (const alias of aliasesByClient.get(registryId) ?? []) {
+          normalizedToClientId.set(normalizeClientName(alias), registryId);
         }
       }
     }
@@ -574,24 +409,42 @@ async function computeClientList(organizationId: string): Promise<ClientListResu
     throw error;
   }
 
-  const canonicalNames = Array.from(clientMap.values()).map((c) => c.canonicalName);
-  const possibleDuplicates: ClientListResult["possibleDuplicates"] = [];
-
-  for (const [normalized, client] of clientMap.entries()) {
-    const similar = findSimilarCanonical(
-      canonicalNames.filter((n) => n !== normalized),
-      normalized
-    );
-    if (similar) {
-      possibleDuplicates.push({
-        canonicalName: client.displayName,
-        similarTo: similar.name,
-        similarity: Math.round(similar.similarity * 100),
+  for (const [normalizedRaw, unmatched] of unmatchedClients.entries()) {
+    const displayName = toTitleCase(unmatched.rawName);
+    let existing = clientMap.get(normalizedRaw);
+    if (!existing) {
+      // If this unmatched board row matches an existing client's canonical name or alias
+      // after normalising, merge into that client instead of appearing as its own entry.
+      const matchedClientId = normalizedToClientId?.get(normalizedRaw);
+      if (matchedClientId) {
+        existing = clientMap.get(matchedClientId);
+      }
+    }
+    if (existing) {
+      existing.aliases.add(unmatched.rawName);
+      existing.jobCount += unmatched.count;
+      for (const [boardId, boardEntry] of unmatched.boards.entries()) {
+        const existingBoard = existing.boards.get(boardId);
+        if (existingBoard) {
+          existingBoard.jobCount += boardEntry.jobCount;
+        } else {
+          existing.boards.set(boardId, boardEntry);
+        }
+      }
+    } else {
+      clientMap.set(normalizedRaw, {
+        canonicalName: normalizedRaw,
+        displayName,
+        aliases: new Set([unmatched.rawName]),
+        id: null,
+        jobCount: unmatched.count,
+        boards: unmatched.boards,
+        status: "Lead",
       });
     }
   }
 
-const isNonClientEntry = (entry: { displayName: string; canonicalName: string; id: string | null }): boolean => {
+  const isNonClientEntry = (entry: { displayName: string; canonicalName: string; id: string | null }): boolean => {
     const trimmed = entry.displayName.trim();
     if (trimmed.length < 2) return true;
     const normalized = normalizeClientName(trimmed);
@@ -599,48 +452,42 @@ const isNonClientEntry = (entry: { displayName: string; canonicalName: string; i
     return jobTypeValues.has(normalized);
   };
 
-   const excludedValues: Array<{ name: string; reason: string }> = [];
+  const excludedValues: Array<{ name: string; reason: string }> = [];
 
-   const clients: ClientListEntry[] = Array.from(clientMap.entries())
-      .map(([normalized, client]) => ({
-        id: client.id ?? normalized,
-        canonicalName: client.canonicalName,
-        displayName: client.displayName,
-        aliases: Array.from(client.aliases),
-        aliasCount: client.aliases.size,
-        jobCount: client.jobCount,
-        boardCount: client.boards.size,
-        boards: Array.from(client.boards.values()).sort((a, b) => b.jobCount - a.jobCount),
-        status: client.status,
-        needsConfirmation: client.aliases.size > 1,
-      }))
-      .filter((c) => {
-        if (isNonClientEntry(c)) {
-          const trimmed = c.displayName.trim();
-          let reason = "job type";
-          if (trimmed.length < 2) reason = "too short";
-          else if (normalizeClientName(trimmed).length < 2) reason = "blank";
-          excludedValues.push({ name: c.displayName, reason });
-          return false;
-        }
-        return true;
-      })
-      .sort((a, b) => a.displayName.localeCompare(b.displayName));
+  const clients: ClientListEntry[] = Array.from(clientMap.entries())
+    .map(([normalized, client]) => ({
+      id: client.id ?? normalized,
+      canonicalName: client.canonicalName,
+      displayName: client.displayName,
+      aliases: Array.from(client.aliases),
+      aliasCount: client.aliases.size,
+      jobCount: client.jobCount,
+      boardCount: client.boards.size,
+      boards: Array.from(client.boards.values()).sort((a, b) => b.jobCount - a.jobCount),
+      status: client.status,
+      needsConfirmation: client.aliases.size > 1,
+    }))
+    .filter((c) => {
+      if (isNonClientEntry(c)) {
+        const trimmed = c.displayName.trim();
+        let reason = "job type";
+        if (trimmed.length < 2) reason = "too short";
+        else if (normalizeClientName(trimmed).length < 2) reason = "blank";
+        excludedValues.push({ name: c.displayName, reason });
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
 
-    // Include clients found on the Practice board only if they also appear on a non-Practice board.
-    // The Practice board is already filtered out of `boards` above, so any client whose boardCount
-    // is 0 (i.e. only in the registry, never on a real board) or whose only board was Practice
-    // would have been excluded by the fetch filter. We additionally drop registry-only entries
-    // with zero jobCount and no boards, since those are not real board clients.
-    const realClients = clients.filter((c) => c.jobCount > 0 || c.boardCount > 0);
+  const realClients = clients.filter((c) => c.jobCount > 0 || c.boardCount > 0);
 
-    return {
-      clients: realClients,
-      totalClients: realClients.length,
-      jobsWithoutClient,
-      possibleDuplicates: possibleDuplicates.slice(0, 20),
-      excludedValues,
-    };
+  return {
+    clients: realClients,
+    totalClients: realClients.length,
+    jobsWithoutClient,
+    excludedValues,
+  };
 }
 
 export async function getAllClientsFromBoards(): Promise<ClientListResult> {

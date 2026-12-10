@@ -28,6 +28,7 @@ import { useUser } from "@/lib/user-context";
 import { Eye } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { executeBoardCellAutomations, runAllActiveBoardAutomations } from "@/features/automations/board-automation-executor";
+import { focusBoardRecord } from "@/features/boards/engine/record-deep-link";
 
 interface EngineBoardPageProps {
   data: DemoBoardPageData;
@@ -126,10 +127,72 @@ export function EngineBoardPage({ data }: EngineBoardPageProps) {
   const { user } = useUser();
   const [accessModalColumn, setAccessModalColumn] = useState<ColumnDefinition | null>(null);
   const [previewAsUserId, setPreviewAsUserId] = useState<string | null>(null);
+  const [deepLinkItems, setDeepLinkItems] = useState<string[]>([]);
+  const [deepLinkIndex, setDeepLinkIndex] = useState(0);
 
   // Groups live in state so a newly created group appears immediately — the
   // server props are only the initial snapshot.
   const [groups, setGroups] = useState<Group[]>(initialGroups);
+  const missingDeepLinkToastRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const itemId = params.get("item");
+    if (params.get("highlight") !== "1" || !itemId) {
+      setDeepLinkItems([]);
+      return;
+    }
+    const listedItems = (params.get("items") ?? "")
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const items = listedItems.includes(itemId) ? listedItems : [itemId, ...listedItems];
+    setDeepLinkItems(items);
+    setDeepLinkIndex(items.indexOf(itemId));
+    missingDeepLinkToastRef.current = null;
+    const tableView = boardViews.find((view) => view.type === "table");
+    if (tableView) setActiveViewId(tableView.id);
+  }, [board.id]);
+
+  useEffect(() => {
+    const itemId = deepLinkItems[deepLinkIndex];
+    if (!itemId) return;
+    window.dispatchEvent(new CustomEvent("powerweave:highlight-board-record", { detail: itemId }));
+    let attempts = 0;
+    let animationTimer: number | undefined;
+    const interval = window.setInterval(() => {
+      const elements = focusBoardRecord(itemId);
+      if (elements.length > 0) {
+        window.clearInterval(interval);
+        animationTimer = window.setTimeout(() => {
+          elements.forEach((element) => element.classList.remove("board-record-highlight"));
+        }, 3000);
+        return;
+      }
+      attempts++;
+      if (attempts >= 50) {
+        window.clearInterval(interval);
+        if (missingDeepLinkToastRef.current !== itemId) {
+          missingDeepLinkToastRef.current = itemId;
+          toast.error("That job is no longer on this board.");
+        }
+      }
+    }, 100);
+    return () => {
+      window.clearInterval(interval);
+      if (animationTimer) window.clearTimeout(animationTimer);
+    };
+  }, [board.id, deepLinkItems, deepLinkIndex]);
+
+  const navigateDeepLinkItem = useCallback((nextIndex: number) => {
+    if (nextIndex < 0 || nextIndex >= deepLinkItems.length) return;
+    const params = new URLSearchParams(window.location.search);
+    params.set("item", deepLinkItems[nextIndex]);
+    params.set("highlight", "1");
+    params.set("items", deepLinkItems.join(","));
+    window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+    setDeepLinkIndex(nextIndex);
+  }, [deepLinkItems]);
 
   // Re-sync local state when server data changes (Back/Forward navigation, reload)
   useEffect(() => {
@@ -1934,6 +1997,17 @@ setImporting(true);
         onDeleteView={handleDeleteView}
         columns={columns}
       >
+          {deepLinkItems.length > 0 && (
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-sm text-foreground" role="status" aria-live="polite">
+              <span>Highlighted job · {deepLinkIndex + 1} of {deepLinkItems.length}</span>
+              {deepLinkItems.length > 1 && (
+                <span className="flex gap-2">
+                  <button type="button" className="rounded border border-border px-2 py-1 disabled:opacity-40" onClick={() => navigateDeepLinkItem(deepLinkIndex - 1)} disabled={deepLinkIndex === 0}>Previous</button>
+                  <button type="button" className="rounded border border-border px-2 py-1 disabled:opacity-40" onClick={() => navigateDeepLinkItem(deepLinkIndex + 1)} disabled={deepLinkIndex === deepLinkItems.length - 1}>Next</button>
+                </span>
+              )}
+            </div>
+          )}
           <ViewEngine
             boardData={boardData}
             view={boardViews.find((v) => v.id === activeViewId) ?? boardViews[0]}

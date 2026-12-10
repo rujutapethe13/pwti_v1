@@ -2,7 +2,9 @@
 
 import { cache } from "react";
 import { createServiceClient } from "@/lib/supabase/server";
-import { isJobColumn, isClientColumn } from "./constants";
+import { isJobColumn, isClientColumn, isJobTypeColumn, isStatusColumn } from "./constants";
+import { resolveCellDisplayText, parsePersonValue } from "./search-service";
+import { normalizeAnalyticsStatus } from "./status-mapping";
 
 export type LiveJobStatusClass = "completed" | "pending" | "unknown";
 
@@ -34,6 +36,8 @@ export interface LiveJobRow {
   invoice_amount_masked: string | null;
   invoice_status: string | null;
   job_type: string | null;
+  status_column?: { id: string; label: string } | null;
+  job_type_column?: { id: string; label: string } | null;
   received_column: { id: string; label: string } | null;
   client_column: { id: string; label: string } | null;
   upload_column: { id: string; label: string } | null;
@@ -83,12 +87,6 @@ export interface LiveJobScopeResult {
 }
 
 const PRACTICE_RE = /practice/i;
-const COMPLETED_STATUS = new Set(["done", "completed", "complete", "delivered", "approved", "finished", "resolved", "closed", "uploaded"]);
-const PENDING_STATUS = new Set([
-  "in progress", "working on it", "active", "queued", "started", "in-progress",
-  "not started", "pending", "todo", "backlog", "stuck", "blocked", "overdue",
-  "review", "qa", "on hold", "waiting", "wip",
-]);
 
 // Match a column whose label indicates it holds the upload/completion date.
 // Any label containing "upload"/"uploaded" wins, then fall back to the other
@@ -123,7 +121,13 @@ export function getTodayIST(): string {
 }
 
 export function normalizeClientKey(value: string | null | undefined): string {
-  return String(value ?? "").replace(/[\u2019']/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  return String(value ?? "")
+    .toLowerCase()
+    .replace(/[’']/g, "")
+    .replace(/&/g, "and")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function normalizeDisplayClient(value: string | null | undefined): string | null {
@@ -227,25 +231,6 @@ function dedupeJobs(jobs: LiveJobRow[]): LiveJobRow[] {
   return [...byKey.values()];
 }
 
-function resolveStatusText(value: unknown, valueText: string | null | undefined): string | null {
-  const direct = extractText(value, valueText);
-  if (direct) return direct;
-  if (value && typeof value === "object") {
-    const o = value as Record<string, unknown>;
-    const cand = o.label ?? o.name ?? o.text ?? o.value ?? null;
-    if (cand != null) return String(cand).trim() || null;
-  }
-  return null;
-}
-
-function classifyStatus(status: string | null): LiveJobStatusClass {
-  const s = (status ?? "").toLowerCase().trim();
-  if (!s) return "unknown";
-  if ([...COMPLETED_STATUS].some((k) => s === k || s.includes(k))) return "completed";
-  if ([...PENDING_STATUS].some((k) => s === k || s.includes(k))) return "pending";
-  return "unknown";
-}
-
 function maskAmount(n: number | null): string | null {
   if (n == null) return null;
   return "•••";
@@ -299,6 +284,19 @@ function pickField(map: Map<string, string> | undefined, ...types: string[]): st
   return null;
 }
 
+function pickMappedColumn(
+  map: Map<string, string> | undefined,
+  columns: Array<{ id: string; label: string }>,
+  ...types: string[]
+): string | null {
+  const reference = pickField(map, ...types);
+  if (!reference) return null;
+  const byId = columns.find((column) => String(column.id) === reference);
+  if (byId) return String(byId.id);
+  const normalized = normalizeColLabel(reference);
+  return columns.find((column) => normalizeColLabel(column.label) === normalized)?.id ?? null;
+}
+
 function pickClientColumnByLabel(
   columns: Array<{ id: string; label: string; type: string; settings?: Record<string, unknown> }>,
   cellValues: Map<string, unknown>,
@@ -329,6 +327,36 @@ function pickClientColumnByLabel(
     }
   }
   return bestCol?.id ?? candidates[0].id;
+}
+
+function resolveBoardFieldColumns(
+  columns: Array<{ id: string; label: string; type: string; settings?: Record<string, unknown> }>,
+  mappings: Map<string, string> | undefined,
+  detected: { receive: string | null; upload: string | null; client: string | null },
+) {
+  const mappedStatus = pickMappedColumn(mappings, columns, "job_status", "status");
+  const statusCandidates = columns.filter((column) =>
+    isStatusColumn({ label: column.label, type: column.type, settings: column.settings }),
+  );
+  statusCandidates.sort((a, b) =>
+    Number(b.label.trim().toLowerCase() === "status") - Number(a.label.trim().toLowerCase() === "status") ||
+    normalizeColLabel(a.label).localeCompare(normalizeColLabel(b.label)) ||
+    a.id.localeCompare(b.id),
+  );
+
+  const mappedJobType = pickMappedColumn(mappings, columns, "job_type");
+  const jobType = mappedJobType ??
+    columns.find((column) => isJobTypeColumn(column))?.id ??
+    columns.find((column) => isJobColumn(column))?.id ??
+    null;
+
+  return {
+    status: mappedStatus ?? statusCandidates[0]?.id ?? null,
+    jobType,
+    received: pickMappedColumn(mappings, columns, "receive_date", "job_date") ?? detected.receive,
+    upload: pickMappedColumn(mappings, columns, "upload_date", "completed_date") ?? detected.upload,
+    client: pickMappedColumn(mappings, columns, "client") ?? detected.client,
+  };
 }
 
 async function resolveLiveJobScope(organizationId: string, filters?: LiveJobScopeFilters): Promise<LiveJobScopeResult> {
@@ -501,7 +529,7 @@ async function resolveLiveJobScope(organizationId: string, filters?: LiveJobScop
       boardsWithoutDueDate.push({ board_id: board.id, board_name: board.name });
     }
 
-    const mappedUploadCol = pickField(bm, "upload_date", "completed_date");
+    const mappedUploadCol = pickMappedColumn(bm, (columns ?? []).filter((c: any) => String(c.board_id) === board.id), "upload_date", "completed_date");
     if (!mappedUploadCol) {
       boardsWithoutUploadMapping.push({ board_id: board.id, board_name: board.name });
     }
@@ -564,11 +592,7 @@ async function resolveLiveJobScope(organizationId: string, filters?: LiveJobScop
       .map((c: any) => String(c.id));
 
     const boardColumns = (columns ?? []).filter((c: any) => String(c.board_id) === board.id);
-    const clientCol = pickField(bm, "client");
-    const clientColFallback = clientCol
-      ? null
-      : pickClientColumnByLabel(boardColumns, new Map(), recIds);
-    let recvCol = pickField(bm, "receive_date", "job_date");
+    let recvCol = pickMappedColumn(bm, boardColumns, "receive_date", "job_date");
     if (!recvCol) {
       const recvCandidates = boardColumns
         .filter((c: any) => labelMatches(c.label, RECEIVE_LABEL_PATTERNS))
@@ -601,23 +625,36 @@ async function resolveLiveJobScope(organizationId: string, filters?: LiveJobScop
         recvCol = String(recvCandidates[0].id);
       }
     }
-    const uploadCol = effectiveUploadCol;
-    const dueCol = pickField(bm, "due_date");
-    const statusCol = pickField(bm, "job_status", "status");
-    const batchCol = pickField(bm, "batch_job_id");
-    const skuCol = pickField(bm, "sku_count", "volume");
-    const imgCol = pickField(bm, "image_count");
-    const assigneeCol = pickField(bm, "assignee_owner", "assignee");
-    const invAmtCol = pickField(bm, "invoice_amount");
-    const invStatusCol = pickField(bm, "invoice_status");
-    let jobTypeCol = pickField(bm, "job_type");
-    if (!jobTypeCol) {
-      const jobCol = boardColumns.find((c: any) => isJobColumn({ label: String(c.label ?? ""), type: String(c.type ?? "") }));
-      if (jobCol) jobTypeCol = String(jobCol.id);
-    }
+    const clientColFallback = pickClientColumnByLabel(boardColumns, new Map(), recIds);
+    const fields = resolveBoardFieldColumns(boardColumns, bm, {
+      receive: recvCol,
+      upload: effectiveUploadCol,
+      client: clientColFallback,
+    });
+    const uploadCol = fields.upload;
+    recvCol = fields.received;
+    const dueCol = pickMappedColumn(bm, boardColumns, "due_date");
+    const statusCol = fields.status;
+    const batchCol = pickMappedColumn(bm, boardColumns, "batch_job_id");
+    const skuCol = pickMappedColumn(bm, boardColumns, "sku_count", "volume");
+    const imgCol = pickMappedColumn(bm, boardColumns, "image_count");
+    const assigneeCol = pickMappedColumn(bm, boardColumns, "assignee_owner", "assignee");
+    const invAmtCol = pickMappedColumn(bm, boardColumns, "invoice_amount");
+    const invStatusCol = pickMappedColumn(bm, boardColumns, "invoice_status");
+    const jobTypeCol = fields.jobType;
+    // Owner/assignee columns: prefer an explicit mapping, otherwise every person
+    // column (type "person" or a label hint), mirroring the Dashboard view.
+    const assigneeCols: string[] = assigneeCol
+      ? [assigneeCol]
+      : boardColumns
+          .filter((c: any) => {
+            const label = String(c.label ?? "").toLowerCase();
+            return String(c.type) === "person" || label.includes("assign") || label.includes("owner") || label.includes("people") || label.includes("team");
+          })
+          .map((c: any) => String(c.id));
     const colMeta = (id: string | null) => (id ? { id, label: String(colById.get(id)?.label ?? id) } : null);
 
-    const usedColIds = [...new Set([...(bm ? [...bm.values()] : []), effectiveUploadCol, recvCol, clientColFallback, ...connectedCols].filter(Boolean) as string[])];
+    const usedColIds = [...new Set([...(bm ? [...bm.values()] : []), effectiveUploadCol, recvCol, fields.client, statusCol, jobTypeCol, ...assigneeCols, ...connectedCols].filter(Boolean) as string[])];
     const cellsByRecord = new Map<string, Map<string, any>>();
 
     if (usedColIds.length > 0) {
@@ -639,7 +676,7 @@ async function resolveLiveJobScope(organizationId: string, filters?: LiveJobScop
       }
     }
 
-    const effectiveClientCol = clientCol ?? clientColFallback;
+    const effectiveClientCol = fields.client;
     const recvColEffective = recvCol;
     const uploadColEffective = uploadCol;
     const dueColEffective = dueCol;
@@ -735,7 +772,11 @@ async function resolveLiveJobScope(organizationId: string, filters?: LiveJobScop
         missingReceivedDate.push({ record_id: String(r.id), board_id: board.id, board_name: board.name, title, client_display });
       }
 
-      const status = resolveStatusText(statusCell?.value, statusCell?.value_text);
+      const statusSettings = statusColEffective ? (colById.get(statusColEffective)?.settings as Record<string, unknown>) ?? {} : {};
+      const resolvedStatus = statusCell
+        ? resolveCellDisplayText(statusSettings, statusCell.value, statusCell.value_text)
+        : "";
+      const status = resolvedStatus.trim() || null;
       const invAmt = parseNumber(cell(invAmtCol)?.value, cell(invAmtCol)?.value_text);
       const groupNameRaw = r.group_id ? (groupNameById.get(String(r.group_id)) ?? null) : null;
 
@@ -760,13 +801,32 @@ async function resolveLiveJobScope(organizationId: string, filters?: LiveJobScop
         upload_date: parseDateToISTDay(uploadCell?.value, uploadCell?.value_text),
         due_date: parseDateToISTDay(dueCell?.value, dueCell?.value_text),
         status,
-        status_class: classifyStatus(status),
+        status_class: normalizeAnalyticsStatus(status) === "Done" ? "completed" : status ? "pending" : "unknown",
         sku_count: parseNumber(cell(skuCol)?.value, cell(skuCol)?.value_text),
         image_count: parseNumber(cell(imgCol)?.value, cell(imgCol)?.value_text),
-        assignee: extractText(cell(assigneeCol)?.value, cell(assigneeCol)?.value_text),
+        assignee: (() => {
+          const names: string[] = [];
+          for (const id of assigneeCols) {
+            const c = cell(id);
+            if (!c) continue;
+            const settings = (colById.get(id)?.settings as Record<string, unknown>) ?? {};
+            const resolved = resolveCellDisplayText(settings, c.value, c.value_text);
+            for (const p of parsePersonValue(resolved)) names.push(p.name);
+          }
+          const unique = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
+          return unique.length ? unique.join(", ") : null;
+        })(),
         invoice_amount_masked: maskAmount(invAmt),
         invoice_status: extractText(cell(invStatusCol)?.value, cell(invStatusCol)?.value_text),
-        job_type: extractText(cell(jobTypeCol)?.value, cell(jobTypeCol)?.value_text),
+        job_type: (() => {
+          const c = cell(jobTypeCol);
+          if (!c) return null;
+          const settings = (colById.get(jobTypeCol!)?.settings as Record<string, unknown>) ?? {};
+          const resolved = resolveCellDisplayText(settings, c.value, c.value_text);
+          return resolved.trim() ? resolved.trim() : null;
+        })(),
+        status_column: colMeta(statusColEffective),
+        job_type_column: colMeta(jobTypeCol),
         received_column: colMeta(recvColEffective),
         client_column: colMeta(effectiveClientCol),
         upload_column: colMeta(uploadColEffective),

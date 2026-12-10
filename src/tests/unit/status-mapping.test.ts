@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mapStatus } from "@/features/client-360/status-mapping";
+import { mapStatus, normalizeAnalyticsStatus } from "@/features/client-360/status-mapping";
 
 describe("status-mapping", () => {
   const cases: [string | null, string][] = [
@@ -39,5 +39,19 @@ describe("status-mapping", () => {
   }
   it("Hokipo Done is not 0", () => {
     expect(mapStatus("Done")).toBe("Completed");
+  });
+});
+
+describe("Client 360 analytics status normalization", () => {
+  it.each([
+    ["opt-done", "Done"],
+    [" DONE ", "Done"],
+    ["opt-not-started", "Not started"],
+    ["In_Progress", "In progress"],
+    ["QA", "In progress"],
+    [null, "No status"],
+    ["   ", "No status"],
+  ])("normalizes %s to %s", (source, expected) => {
+    expect(normalizeAnalyticsStatus(source)).toBe(expected);
   });
 });

@@ -939,12 +939,23 @@ export function TableView({
   recordTotal,
 }: TableViewProps) {
   const [showLastEdited, setShowLastEdited] = useState(true);
+  const [deepLinkItemId, setDeepLinkItemId] = useState<string | null>(null);
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(`board:${board.id}:show-last-edited`);
       if (saved !== null) setShowLastEdited(saved !== "false");
     } catch { /* optional preference */ }
   }, [board.id]);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("highlight") === "1") setDeepLinkItemId(params.get("item"));
+    const handleDeepLink = (event: Event) => {
+      const itemId = (event as CustomEvent<string>).detail;
+      if (itemId) setDeepLinkItemId(itemId);
+    };
+    window.addEventListener("powerweave:highlight-board-record", handleDeepLink);
+    return () => window.removeEventListener("powerweave:highlight-board-record", handleDeepLink);
+  }, []);
   const toggleLastEdited = useCallback(() => {
     setShowLastEdited((current) => {
       const next = !current;
@@ -2321,6 +2332,25 @@ const flatRecords = useMemo(
     overscan: VIRTUAL_OVERSCAN,
   });
 
+  useEffect(() => {
+    if (!deepLinkItemId) return;
+    const target = records.find((record) => record.id === deepLinkItemId);
+    if (!target) return;
+    if (target.groupId && collapsedGroups.has(target.groupId)) {
+      setCollapsedGroups((previous) => {
+        const next = new Set(previous);
+        next.delete(target.groupId!);
+        return next;
+      });
+      return;
+    }
+    const rowIndex = allRows.findIndex((row) => row.type === "row" && row.record?.id === deepLinkItemId);
+    if (rowIndex >= 0) {
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      rowVirtualizer.scrollToIndex(rowIndex, { align: "center", behavior: reducedMotion ? "auto" : "smooth" });
+    }
+  }, [deepLinkItemId, records, collapsedGroups, allRows, rowVirtualizer]);
+
   const virtualRows = rowVirtualizer.getVirtualItems();
   const totalRowsHeight = rowVirtualizer.getTotalSize();
 
@@ -2818,6 +2848,7 @@ const flatRecords = useMemo(
                     !gridRange && focusedCell && flatRecords[focusedCell.rowIdx]?.id === record.id && "ring-1 ring-inset ring-primary/20",
                   )}
                   data-selected={isSelected}
+                  data-board-record-id={record.id}
                   style={{ gridTemplateColumns: getRowWidths(rowColumns), ...style }}
                   role="row"
                   aria-selected={isSelected}

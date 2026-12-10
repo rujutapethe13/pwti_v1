@@ -3,7 +3,7 @@
 import { getUserOrganizationId } from "@/lib/organization";
 import { createServiceClient } from "@/lib/supabase/server";
 import { getLiveJobScope, type LiveJobRow, normalizeClientKey } from "./live-job-scope";
-import { resolveClientGroup, type ClientGroup } from "./client-group";
+import { getClientJobs as getUnifiedClientJobs, type ClientJobMatch } from "./client-jobs-server";
 import {
   formatDateUI,
   isInvoicePending,
@@ -95,6 +95,12 @@ export interface ClientJobClassification {
   counted: LiveJobRow[];
   needsReview: Array<{ job: LiveJobRow; matchedVia: "Job name" | "Batch" }>;
   notCounted: NotCountedRow[];
+}
+
+export interface ClientGroup {
+  ids: Set<string>;
+  paymentTermDays: number | null;
+  canonicalName: string | null;
 }
 
 function clientNameKey(name: string | null | undefined): string {
@@ -247,25 +253,46 @@ async function getClientJobs(clientId: string): Promise<{
       notCounted: [],
     };
   }
+
+  const unifiedResult = await getUnifiedClientJobs(clientId);
   const scope = await getLiveJobScope(orgId);
-  // Resolve alias-group siblings exactly like the profile action so the card,
-  // tile and drawer always report the same client job count.
-  const group = await resolveClientGroup(orgId, clientId);
-  const classification = await classifyClientJobs(scope.jobs, clientId, group);
-  const matched = classification.counted;
-  const overrides = await loadPaymentTermOverrides(
-    orgId,
-    matched.map((j) => j.record_id),
-  );
-  const jobs = matched.map((j) => {
-    const override = overrides.get(j.record_id) ?? null;
-    return toJobRow(j, override ?? group.paymentTermDays, override);
+
+  const matchedJobs = unifiedResult.jobs;
+  const recordIds = matchedJobs.map((j) => j.recordId);
+
+  const overrides = await loadPaymentTermOverrides(orgId, recordIds);
+
+  const clientPaymentTermDays = await (async () => {
+    const supabase = await createServiceClient();
+    const { data: client } = await supabase
+      .from("client_360_clients")
+      .select("payment_term_days")
+      .eq("id", unifiedResult.clientId)
+      .eq("organization_id", orgId)
+      .maybeSingle();
+    return typeof client?.payment_term_days === "number" ? client.payment_term_days : null;
+  })();
+
+  const jobs = matchedJobs.map((j) => {
+    const override = overrides.get(j.recordId) ?? null;
+    const liveJob = scope.jobs.find((lj) => lj.record_id === j.recordId);
+    if (!liveJob) return null;
+    return toJobRow(liveJob, override ?? clientPaymentTermDays, override);
+  }).filter((j): j is JobRow => j !== null);
+
+  const matchedRaw = scope.jobs.filter((j) => recordIds.includes(j.record_id));
+
+  const classification = await classifyClientJobs(scope.jobs, unifiedResult.clientId, {
+    ids: new Set([unifiedResult.clientId]),
+    paymentTermDays: clientPaymentTermDays,
+    canonicalName: unifiedResult.clientName,
   });
+
   return {
     jobs,
-    raw: matched,
+    raw: matchedRaw,
     scope,
-    clientPaymentTermDays: group.paymentTermDays,
+    clientPaymentTermDays,
     error: null,
     needsReview: classification.needsReview.map(({ job, matchedVia }) => ({
       recordId: job.record_id,
@@ -488,7 +515,7 @@ export async function getInvoiced(clientId: string): Promise<CardResult<{ total:
 }
 
 // next-best-actions
-export async function getNextBestActions(clientId: string): Promise<CardResult<{ actions: Array<{ id: string; title: string; reason: string; jobs: Array<{ recordId: string; title: string; boardName: string; batchId: string }> }> }>> {
+export async function getNextBestActions(clientId: string): Promise<CardResult<{ actions: Array<{ id: string; title: string; reason: string; jobs: Array<{ recordId: string; boardId: string; title: string; boardName: string; batchId: string }> }> }>> {
   const { jobs, raw, scope, error, needsReview, notCounted } = await getClientJobs(clientId);
   if (error) return { data: null, error, boardsContributing: [], missingMappings: [], unmatchedCount: 0 };
 
@@ -508,7 +535,7 @@ export async function getNextBestActions(clientId: string): Promise<CardResult<{
         id: `nba-${boardId}-${batchId.replace(/\s+/g, "_")}`,
         title: batchId === "(no batch)" ? `Review jobs on ${boardName}` : `Review batch ${batchId}`,
         reason: `${js.length} job${js.length !== 1 ? "s" : ""} not yet done`,
-        jobs: js.map((j) => ({ recordId: j.recordId, title: j.title || "Untitled job", boardName: j.boardName, batchId: j.batchId })),
+        jobs: js.map((j) => ({ recordId: j.recordId, boardId: j.boardId, title: j.title || "Untitled job", boardName: j.boardName, batchId: j.batchId })),
       };
     })
     .sort((a, b) => b.jobs.length - a.jobs.length)

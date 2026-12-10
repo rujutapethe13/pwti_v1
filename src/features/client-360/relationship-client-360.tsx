@@ -39,6 +39,7 @@ import {
   UserCheck,
   Share2,
   Zap,
+  Loader2,
 } from "lucide-react";
 import {
   Area,
@@ -77,6 +78,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { formatPaymentTermDays } from "./card-types";
+import { getClientJobsForSelectedClient, type ClientJobRow } from "./client-jobs";
 import { InvoicingTermsDialog } from "./invoicing-terms-dialog";
 import {
   DropdownMenu,
@@ -93,6 +95,8 @@ import {
   getClient360RelationshipClientsAction,
   getClient360RelationshipProfileAction,
   logClient360ActivityAction,
+  addClient360AliasAction,
+  removeClient360AliasAction,
 } from "./actions";
 import { setClientPaymentTermAction } from "./actions/payment-term-action";
 
@@ -114,6 +118,21 @@ export interface RelationshipClient360Props {
   initialClientId?: string;
   onSwitchToStudioOrders?: () => void;
 }
+
+type ClientProfileExt = Client360Profile & {
+  aliases?: string[];
+  allJobs?: Array<{
+    recordId: string;
+    canonicalClientName?: string | null;
+    clientRaw?: string | null;
+    clientDisplay?: string | null;
+    boardId?: string | null;
+    boardName?: string | null;
+    skuCount?: number | null;
+    uploadDate?: string | null;
+    receivedDate?: string | null;
+  }>;
+};
 
 const EMPTY_CLIENT_PROFILE: Client360Profile = {
   id: "",
@@ -151,10 +170,57 @@ export function RelationshipClient360({
   const [liveClientsError, setLiveClientsError] = React.useState<string | null>(null);
   const [liveClientsRetryKey, setLiveClientsRetryKey] = React.useState(0);
   const [jobsWithoutClient, setJobsWithoutClient] = React.useState(0);
-  const [possibleDuplicates, setPossibleDuplicates] = React.useState<Array<{ canonicalName: string; similarTo: string; similarity: number }>>([]);
   const [excludedValues, setExcludedValues] = React.useState<Array<{ name: string; reason: string }>>([]);
   const [totalClientsFound, setTotalClientsFound] = React.useState(0);
   const [dataCheck, setDataCheck] = React.useState<{ boards: number; items: number; skipped: number; reasons: string[] } | null>(null);
+
+  // Alias management state
+  const [aliasInput, setAliasInput] = React.useState("");
+  const [aliasLoading, setAliasLoading] = React.useState(false);
+  const [aliasError, setAliasError] = React.useState<string | null>(null);
+
+  const handleAddAlias = async () => {
+    const text = aliasInput.trim();
+    if (!text || !selectedClientId) return;
+    setAliasLoading(true);
+    setAliasError(null);
+    try {
+      const result = await addClient360AliasAction({ clientId: selectedClientId, aliasText: text });
+      if (result.error) {
+        setAliasError(result.error);
+      } else {
+        setAliasInput("");
+        // Regroup Client 360 straight away: reload live clients (job counts,
+        // studio volume) and the profile so the new alias's jobs appear.
+        setLiveClientsRetryKey((k) => k + 1);
+        toast.success(`Alias "${text}" added`);
+      }
+    } catch (err) {
+      setAliasError("Failed to add alias");
+    } finally {
+      setAliasLoading(false);
+    }
+  };
+
+  const handleRemoveAlias = async (aliasText: string) => {
+    if (!selectedClientId) return;
+    setAliasLoading(true);
+    try {
+      const result = await removeClient360AliasAction({ clientId: selectedClientId, aliasText });
+      if (!result.ok) {
+        toast.error(result.error ?? "Failed to remove alias");
+      } else {
+        // Regroup Client 360 straight away: reload live clients and the profile
+        // so the removed alias's jobs stop showing under this client.
+        setLiveClientsRetryKey((k) => k + 1);
+        toast.success(`Alias "${aliasText}" removed`);
+      }
+    } catch (err) {
+      toast.error("Failed to remove alias");
+    } finally {
+      setAliasLoading(false);
+    }
+  };
 
   // Sync clientData when initialClientId or selectedClientId changes
   React.useEffect(() => {
@@ -186,7 +252,6 @@ export function RelationshipClient360({
       if (clientsResult.data) {
         setLiveClients(clientsResult.data ?? []);
         setJobsWithoutClient(clientsResult.jobsWithoutClient);
-        setPossibleDuplicates(clientsResult.possibleDuplicates);
         if (nextClientId !== selectedClientId) setSelectedClientId(nextClientId);
       }
       const profileResult = nextClientId
@@ -247,29 +312,13 @@ export function RelationshipClient360({
   const canViewConfidentialNotes = currentRole === "Admin" || currentRole === "Sales";
 
   // Next Best Actions (loaded per client, one card per board+batch issue)
-  const [nbaActions, setNbaActions] = React.useState<Array<{ id: string; title: string; reason: string; jobs: Array<{ recordId: string; title: string; boardName: string; batchId: string }> }>>([]);
+  const [nbaActions, setNbaActions] = React.useState<Array<{ id: string; title: string; reason: string; jobs: Array<{ recordId: string; boardId: string; title: string; boardName: string; batchId: string }> }>>([]);
   const [nbaLoading, setNbaLoading] = React.useState(false);
 
-  // Boards that contribute to this client (job count + last updated).
-  const [boardsContributing, setBoardsContributing] = React.useState<Array<{ boardId: string; boardName: string; jobCount: number; lastUpdated: string | null }>>([]);
+  // Boards that contribute to this client (job count + last updated) — derived
+  // from unifiedJobs useMemo above (STEP 5), not from a separate useState/API call.
   const [selectedBoardIds, setSelectedBoardIds] = React.useState<string[] | null>(null);
   const [allBoards, setAllBoards] = React.useState<Array<{ id: string; name: string }>>([]);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      if (!selectedClientId) { setBoardsContributing([]); return; }
-      try {
-        const { getJobsDetail } = await import("./card-data");
-        const res = await getJobsDetail(selectedClientId, 1, 50);
-        if (cancelled) return;
-        setBoardsContributing(res.boardsContributing ?? []);
-      } catch {
-        setBoardsContributing([]);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [selectedClientId]);
 
   // Load list of non-Practice, non-archived boards for the Boards filter.
   React.useEffect(() => {
@@ -334,6 +383,46 @@ export function RelationshipClient360({
   // be present in the resolved live client list.
   const hasValidClient = !!selectedClientId && !!selectedClientEntry;
   const selectedClientName = hasValidClient ? selectedClientEntry?.name : "";
+
+  // ── Unified client job resolution (STEP 5) ──────────────────────────────
+  // Single source of truth for every section: header Studio Volume, board chips,
+  // Deals & Projects count, Boards Contributing, Overview cards/charts. Derived
+  // via useMemo from selected client id + aliases + all board rows, never from
+  // copied useState. Cache key includes client id, board filter and alias list.
+  const unifiedJobs = React.useMemo(() => {
+    if (!hasValidClient) return { jobs: [], jobCount: 0, boardIds: [], boardCount: 0, totalSkus: 0, boardsContributing: [] };
+    const selectedClient = {
+      id: selectedClientId,
+      name: selectedClientName,
+      aliases: (Array.from((clientData as ClientProfileExt).aliases ?? []) as unknown) as string[],
+    };
+    const allJobs = (clientData as ClientProfileExt).allJobs ?? [];
+    const allBoardRows: ClientJobRow[] = allJobs.map((j: any) => ({
+      recordId: j.recordId,
+      clientName: j.canonicalClientName ?? j.clientRaw ?? j.clientDisplay ?? "",
+      boardId: j.boardId,
+      boardName: j.boardName,
+      skuCount: j.skuCount,
+      uploadDate: j.uploadDate,
+      receivedDate: j.receivedDate,
+    }));
+    const result = getClientJobsForSelectedClient(selectedClient, allBoardRows, selectedBoardIds ?? undefined);
+    // Derive boardsContributing with lastUpdated from the unified job list.
+    const byBoard = new Map<string, { boardId: string; boardName: string; jobCount: number; lastUpdated: string | null }>();
+    for (const j of result.jobs) {
+      const cur = byBoard.get(j.boardId ?? "") ?? { boardId: j.boardId ?? "", boardName: j.boardName ?? "", jobCount: 0, lastUpdated: null };
+      cur.jobCount += 1;
+      const cand = j.uploadDate ?? j.receivedDate;
+      if (cand && (!cur.lastUpdated || new Date(cand).getTime() > new Date(cur.lastUpdated).getTime())) {
+        cur.lastUpdated = cand;
+      }
+      byBoard.set(j.boardId ?? "", cur);
+    }
+    const boardsContributing = Array.from(byBoard.values()).sort((a, b) => b.jobCount - a.jobCount || a.boardName.localeCompare(b.boardName));
+    return { ...result, boardsContributing };
+  }, [selectedClientId, selectedClientName, (clientData as ClientProfileExt).allJobs, (clientData as ClientProfileExt).aliases, selectedBoardIds, hasValidClient]);
+
+  const { jobCount: unifiedJobCount, totalSkus: unifiedTotalSkus, boardsContributing: unifiedBoardsContributing } = unifiedJobs;
 
   // Tabs
   const [activeTab, setActiveTab] = React.useState<
@@ -890,19 +979,6 @@ className={cn(
                   {jobsWithoutClient} job{jobsWithoutClient !== 1 ? "s" : ""} have no client
                 </DropdownMenuItem>
               )}
-              {possibleDuplicates.length > 0 && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuLabel className="text-[10px] text-amber-600 px-2 py-1">
-                    Possible duplicates (click to review)
-                  </DropdownMenuLabel>
-                  {possibleDuplicates.slice(0, 5).map((d, i) => (
-                    <DropdownMenuItem key={`dup-${i}`} disabled className="text-[10px] text-muted-foreground px-2 py-1">
-                      {d.canonicalName} ~ {d.similarTo} ({d.similarity}%)
-                    </DropdownMenuItem>
-                  ))}
-                </>
-              )}
             </DropdownMenuContent>
           </DropdownMenu>
 
@@ -1105,10 +1181,10 @@ className={cn(
                 Studio Volume
               </p>
               <p className="text-lg font-bold tabular-nums text-foreground">
-                {clientData.kpis.totalJobsCount ?? clientData.dealsAndProjects.length} Jobs
+                {unifiedJobCount} Jobs
               </p>
               <p className="text-[10px] text-muted-foreground">
-                {clientData.kpis.totalSkusCount ? `${clientData.kpis.totalSkusCount} SKUs / Assets` : "Production Boards"}
+                {unifiedTotalSkus ? `${unifiedTotalSkus} SKUs / Assets` : "Production Boards"}
               </p>
             </div>
 
@@ -1257,7 +1333,7 @@ className={cn(
                   )}
                   {tab.id === "deals" && (
                     <span className="rounded-full bg-muted px-1.5 py-0.2 text-[10px] text-muted-foreground">
-                      {clientData.dealsAndProjects.length}
+                      {unifiedJobCount}
                     </span>
                   )}
                 </button>
@@ -2229,6 +2305,46 @@ className={cn(
                   <span className="font-medium text-foreground text-right">{clientData.hqLocation}</span>
                 </div>
               </div>
+
+              {/* Aliases Management */}
+              <div className="space-y-2 pt-2 border-t border-border/50">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                  <Tag className="size-3" />
+                  Aliases
+                </h4>
+                <p className="text-[10px] text-muted-foreground">
+                  Alternative names that map to this client (e.g. "Wipro Light" → "Wipro")
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(clientData as ClientProfileExt).aliases?.map((alias: string, idx: number) => (
+                    <Badge key={alias} variant="outline" className="text-[10px] flex items-center gap-1">
+                      {alias}
+                      <X className="size-2.5 cursor-pointer hover:text-destructive" onClick={() => handleRemoveAlias(alias)} />
+                    </Badge>
+                  )) || []}
+                  {(!(clientData as ClientProfileExt).aliases || (clientData as ClientProfileExt).aliases!.length === 0) && (
+                    <span className="text-[10px] text-muted-foreground">No aliases</span>
+                  )}
+                </div>
+                <div className="flex gap-1.5">
+                  <Input
+                    value={aliasInput}
+                    onChange={(e) => setAliasInput(e.target.value)}
+                    placeholder="Add alias..."
+                    className="flex-1 h-7 text-xs"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleAddAlias();
+                      }
+                    }}
+                  />
+                  <Button size="sm" className="h-7 text-xs" onClick={handleAddAlias} disabled={!aliasInput.trim() || !selectedClientId || aliasLoading}>
+                    {aliasLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+                  </Button>
+                </div>
+                {aliasError && <p className="text-[10px] text-destructive">{aliasError}</p>}
+              </div>
             </div>
 
             {/* Social & Web Links */}
@@ -2332,10 +2448,10 @@ onClick={() => {}}
               </div>
 
               <div className="space-y-2">
-                {boardsContributing.length === 0 ? (
+                {unifiedBoardsContributing.length === 0 ? (
                   <p className="text-xs text-muted-foreground">No contributing boards yet.</p>
                 ) : (
-                  boardsContributing.map((b) => (
+                  unifiedBoardsContributing.map((b) => (
                     <div
                       key={b.boardId}
                       className="flex items-center justify-between rounded-md border border-border p-2 text-xs"

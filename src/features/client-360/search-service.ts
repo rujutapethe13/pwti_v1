@@ -20,7 +20,10 @@ type DatabaseRow = Record<string, unknown>;
 
 export function normalizeSearchText(str: string): string {
   if (!str) return "";
-  return String(str).toLowerCase().replace(/['’`"“”\s_\-\/\\()]/g, "");
+  return String(str)
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/['’`"“”\s_\-\/\\()]/g, "");
 }
 
 export function isTextMatch(target: unknown, query: string): boolean {
@@ -402,7 +405,7 @@ function resolveOptionLabel(settings: Record<string, unknown>, value: unknown): 
  * resolved, preserving behavior for text columns, imported data, and
  * object-valued cells.
  */
-function resolveCellDisplayText(
+export function resolveCellDisplayText(
   settings: Record<string, unknown>,
   value: unknown,
   valueText: string | null,
@@ -502,7 +505,7 @@ function firstNonEmpty(values: Array<string | undefined | null>): string {
   return values.find((value) => value !== null && value !== undefined && value.trim().length > 0)?.trim() ?? "";
 }
 
-function parsePersonValue(value: unknown): Client360Person[] {
+export function parsePersonValue(value: unknown): Client360Person[] {
   if (value === null || value === undefined) return [];
   if (Array.isArray(value)) return value.flatMap(parsePersonValue);
   if (typeof value === "object") {

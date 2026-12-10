@@ -25,11 +25,15 @@ vi.mock("@/lib/supabase/server", () => ({
 
 const getLiveJobScopeMock = vi.hoisted(() => vi.fn());
 const resolveClientGroupMock = vi.hoisted(() => vi.fn());
+const getUnifiedClientJobsMock = vi.hoisted(() => vi.fn());
 vi.mock("@/features/client-360/live-job-scope", () => ({
   getLiveJobScope: getLiveJobScopeMock,
 }));
 vi.mock("@/features/client-360/client-group", () => ({
   resolveClientGroup: resolveClientGroupMock,
+}));
+vi.mock("@/features/client-360/client-jobs-server", () => ({
+  getClientJobs: getUnifiedClientJobsMock,
 }));
 
 const hokipoId = "client-hokipo";
@@ -256,6 +260,11 @@ describe("Client 360 drawer totals — Hokipo", () => {
   ];
 
   it("reports 8 boards and 7 total jobs with needs-review exposed", async () => {
+    getUnifiedClientJobsMock.mockResolvedValue({
+      jobs: scopeJobs.filter((job) => job.client_raw === "Hokipo").map((job) => ({ recordId: job.record_id })),
+      clientId: hokipoId,
+      clientName: "Hokipo",
+    });
     getLiveJobScopeMock.mockResolvedValue({
       jobs: scopeJobs,
       skippedBoards: [],

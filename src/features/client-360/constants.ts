@@ -285,6 +285,7 @@ export const JOB_TYPE_COLUMN_NAME_HINTS = [
   "department",
   "speciality",
   "specialty",
+  "type",
 ];
 
 export const JOB_COLUMN_NAME_HINTS = ["job"];

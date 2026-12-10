@@ -4,7 +4,7 @@ import { getSessionIdentity } from "@/lib/rbac/resolve";
 import { getUserOrganizationId } from "@/lib/organization";
 import { createServiceClient } from "@/lib/supabase/server";
 import { getLiveJobScope } from "../live-job-scope";
-import { resolveClientGroup } from "../client-group";
+import { getClientJobs } from "../client-jobs-server";
 import { isInvoicePending } from "../card-types";
 import type { JobsDrawerBoard } from "../card-data";
 
@@ -38,11 +38,11 @@ export async function getClientPendingBoardsAction(clientId: string): Promise<{
     const auth = await requireAdmin();
     if (!auth.ok) return { ok: false, error: auth.error, boards: [], totalPending: 0 };
 
+    const unifiedResult = await getClientJobs(clientId);
     const scope = await getLiveJobScope(auth.organizationId);
-    const group = await resolveClientGroup(auth.organizationId, clientId);
-    const clientJobs = scope.jobs.filter(
-      (j) => j.client_id != null && group.ids.has(j.client_id),
-    );
+
+    const clientJobIds = new Set(unifiedResult.jobs.map((j) => j.recordId));
+    const clientJobs = scope.jobs.filter((j) => clientJobIds.has(j.record_id));
 
     const byBoard = new Map<string, JobsDrawerBoard>();
     for (const board of scope.boards) {
@@ -111,13 +111,14 @@ export async function applyPaymentDaysToPendingJobsAction(input: {
       return { ok: false, error: "Select at least one board", updated: 0, boards: 0 };
     }
 
+    const unifiedResult = await getClientJobs(input.clientId);
     const scope = await getLiveJobScope(auth.organizationId);
-    const group = await resolveClientGroup(auth.organizationId, input.clientId);
+
+    const clientJobIds = new Set(unifiedResult.jobs.map((j) => j.recordId));
     const selected = new Set(input.boardIds);
     const targets = scope.jobs.filter(
       (j) =>
-        j.client_id != null &&
-        group.ids.has(j.client_id) &&
+        clientJobIds.has(j.record_id) &&
         selected.has(j.board_id) &&
         isInvoicePending({ invoiceStatus: j.invoice_status }),
     );
@@ -214,8 +215,8 @@ export async function undoPaymentDaysToPendingJobsAction(input: {
         error: err instanceof Error ? err.message : "Failed to undo payment terms",
         updated: 0,
       };
+    }
   }
-}
 
 /** Per-job override. NULL clears the override so the job inherits the client term. */
 export async function setJobPaymentTermAction(input: {
@@ -248,4 +249,3 @@ export async function setJobPaymentTermAction(input: {
     };
   }
 }
-

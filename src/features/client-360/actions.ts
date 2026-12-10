@@ -12,19 +12,21 @@ import type { DomainEventPayload } from "@/features/boards/engine/events";
 import type { PermissionScope } from "@/features/boards/engine/types";
 import type { Client360Profile, DealProject, TimelineActivity, NextBestAction } from "./relationship-types";
 import { getAllClientsFromBoards } from "./client-list-service";
-import type { ClientAnalytics, ClientAnalyticsDateRange } from "./client-analytics-service";
+import type { ClientAnalytics, ClientAnalyticsDateRange } from "./types";
 import type { LiveJobRow } from "./live-job-scope";
-import { resolveClientGroup } from "./client-group";
 
-const CLIENT_ALIAS_GROUPS: Record<string, string[]> = {
-  "nasher miles": ["nasher mile", "nasher miles"], bioweaves: ["bioweave", "bioweaves"],
-  labbada: ["labada", "labbada"], "papa don't preach": ["papa don,t peach", "papa dont peach", "papa don't preach"],
-  levis: ["levi's", "levis strauss & co", "levis strauss and co", "levis"], safari: ["safari select", "safari-genie", "safari"],
-  "house of kinder": ["house of kinder", "house & kinder", "house and kinder"],
+const normalizeClient = (value: string) => value.toLowerCase().replace(/[’']/g, "").replace(/&/g, "and").replace(/[^\w\s]/g, " ").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+const toTitleCaseClientName = (value: string) => {
+  const overrides: Record<string, string> = {
+    "house of kinder": "House of Kinder",
+    "levi's": "Levi's",
+    "nasher miles": "Nasher Miles",
+    "papa don't preach": "Papa Don't Preach",
+  };
+  const lower = value.toLowerCase().trim();
+  if (overrides[lower]) return overrides[lower];
+  return value.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 };
-const normalizeClient = (value: string) => value.toLowerCase().replace(/[’']/g, "").replace(/&/g, "and").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
-const toTitleCaseClientName = (value: string) => value.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
-const aliasGroup = (value: string) => Object.values(CLIENT_ALIAS_GROUPS).find((group) => group.some((name) => normalizeClient(name) === normalizeClient(value))) ?? [value];
 
 export async function getClientAnalyticsAction(input: {
   clientId: string;
@@ -339,17 +341,147 @@ export async function getClient360ResolvedClientsAction(): Promise<{
   }
 }
 
+export async function addClient360AliasAction(input: {
+  clientId: string;
+  aliasText: string;
+}): Promise<{ data: { id: string } | null; error: string | null; status: number }> {
+  try {
+    const identity = await getSessionIdentity();
+    const organizationId = identity?.organizationId || (await getUserOrganizationId());
+    if (!identity || !organizationId) {
+      return { data: null, error: "Not authenticated", status: 401 };
+    }
+    const aliasText = input.aliasText.trim();
+    if (!input.clientId || !aliasText) {
+      return { data: null, error: "Client ID and alias text are required", status: 400 };
+    }
+
+    const supabase = await createServiceClient();
+
+    // Verify the client exists and belongs to the organization
+    const { data: client, error: clientError } = await supabase
+      .from("client_360_clients")
+      .select("id, canonical_name")
+      .eq("id", input.clientId)
+      .eq("organization_id", organizationId)
+      .maybeSingle();
+
+    if (clientError) {
+      console.error("Failed to verify client:", clientError);
+      return { data: null, error: "Failed to verify client", status: 500 };
+    }
+    if (!client) {
+      return { data: null, error: "Client not found", status: 404 };
+    }
+
+    // Dedupe using the normalised form (lowercase, & -> and, strip punctuation,
+    // underscores and extra spaces). Reject if it matches the canonical name or
+    // any existing alias in the organization.
+    const normalizedAlias = normalizeClient(aliasText);
+    if (!normalizedAlias) {
+      return { data: null, error: "Enter a valid alias", status: 400 };
+    }
+    if (normalizeClient(client.canonical_name ?? "") === normalizedAlias) {
+      return { data: null, error: "Alias matches the client's canonical name", status: 409 };
+    }
+
+    const { data: existingAliases, error: existingError } = await supabase
+      .from("client_360_client_aliases")
+      .select("alias_text")
+      .eq("organization_id", organizationId);
+
+    if (existingError) {
+      console.error("Failed to check existing alias:", existingError);
+      return { data: null, error: "Failed to check existing alias", status: 500 };
+    }
+    if ((existingAliases ?? []).some((a) => normalizeClient(a.alias_text) === normalizedAlias)) {
+      return { data: null, error: "Alias already exists", status: 409 };
+    }
+
+    const { data: newAlias, error: insertError } = await supabase
+      .from("client_360_client_aliases")
+      .insert({
+        client_id: input.clientId,
+        organization_id: organizationId,
+        alias_text: aliasText,
+      })
+      .select("id")
+      .single();
+
+    if (insertError) {
+      console.error("Failed to add alias:", insertError);
+      return { data: null, error: insertError.message, status: 500 };
+    }
+
+    return { data: newAlias, error: null, status: 200 };
+  } catch (err) {
+    console.error("Failed to add client alias:", err);
+    return { data: null, error: "Failed to add alias", status: 500 };
+  }
+}
+
+export async function removeClient360AliasAction(input: {
+  clientId: string;
+  aliasText: string;
+}): Promise<{ ok: boolean; error?: string; status: number }> {
+  try {
+    const identity = await getSessionIdentity();
+    const organizationId = identity?.organizationId || (await getUserOrganizationId());
+    if (!identity || !organizationId) {
+      return { ok: false, error: "Not authenticated", status: 401 };
+    }
+    const aliasText = input.aliasText.trim();
+    if (!input.clientId || !aliasText) {
+      return { ok: false, error: "Client ID and alias text are required", status: 400 };
+    }
+
+    const supabase = await createServiceClient();
+
+    // Verify the client exists and belongs to the organization
+    const { data: client, error: clientError } = await supabase
+      .from("client_360_clients")
+      .select("id")
+      .eq("id", input.clientId)
+      .eq("organization_id", organizationId)
+      .maybeSingle();
+
+    if (clientError) {
+      console.error("Failed to verify client:", clientError);
+      return { ok: false, error: "Failed to verify client", status: 500 };
+    }
+    if (!client) {
+      return { ok: false, error: "Client not found", status: 404 };
+    }
+
+    const { error: deleteError } = await supabase
+      .from("client_360_client_aliases")
+      .delete()
+      .eq("organization_id", organizationId)
+      .eq("client_id", input.clientId)
+      .eq("alias_text", aliasText);
+
+    if (deleteError) {
+      console.error("Failed to remove alias:", deleteError);
+      return { ok: false, error: deleteError.message, status: 500 };
+    }
+
+    return { ok: true, status: 200 };
+  } catch (err) {
+    console.error("Failed to remove client alias:", err);
+    return { ok: false, error: "Failed to remove alias", status: 500 };
+  }
+}
+
 export async function getClient360RelationshipClientsAction(): Promise<{
   data: Array<{ id: string; name: string; aliases: string[]; jobs: number; boardCount: number }> | null;
   error: string | null;
   status: number;
   jobsWithoutClient: number;
-  possibleDuplicates: Array<{ canonicalName: string; similarTo: string; similarity: number }>;
 }> {
   try {
     const result = await getAllClientsFromBoards();
     if (!result.clients || result.clients.length === 0) {
-      return { data: [], error: null, status: 200, jobsWithoutClient: result.jobsWithoutClient, possibleDuplicates: result.possibleDuplicates };
+      return { data: [], error: null, status: 200, jobsWithoutClient: result.jobsWithoutClient };
     }
 
     const clients = result.clients
@@ -367,11 +499,10 @@ export async function getClient360RelationshipClientsAction(): Promise<{
       error: null,
       status: 200,
       jobsWithoutClient: result.jobsWithoutClient,
-      possibleDuplicates: result.possibleDuplicates,
     };
   } catch (err) {
     console.error("Failed to fetch relationship clients:", err);
-    return { data: null, error: "Failed to fetch clients", status: 500, jobsWithoutClient: 0, possibleDuplicates: [] };
+    return { data: null, error: "Failed to fetch clients", status: 500, jobsWithoutClient: 0 };
   }
 }
 
@@ -444,28 +575,10 @@ export async function getClient360RelationshipProfileAction(
 
     const requestedTermDays =
       typeof requested.payment_term_days === "number" ? (requested.payment_term_days as number) : null;
-    const names = virtualClientName ? [virtualClientName] : aliasGroup(requested.canonical_name ?? "");
-    const grouped = virtualClientName
-      ? []
-      : (clients ?? []).filter((client) => names.some((name) => normalizeClient(name) === normalizeClient(client.canonical_name)));
-    const ids = new Set(grouped.map((client) => String(client.id)));
-    const canonicalName = virtualClientName
-      ? toTitleCaseClientName(virtualClientName)
-      : (names[names.length - 1] ?? requested.canonical_name);
 
-    const { getLiveJobScope } = await import("./live-job-scope");
-    const { classifyClientJobs } = await import("./card-data");
-    const scope = await getLiveJobScope(organizationId);
-    let classification: Awaited<ReturnType<typeof classifyClientJobs>>;
-    let jobs: LiveJobRow[];
-    if (virtualClientName) {
-      jobs = scope.jobs.filter((j) => normalizeClient(j.client_raw ?? "") === normalizeClient(virtualClientName));
-      classification = { counted: jobs, needsReview: [], notCounted: [] };
-    } else {
-      const group = await resolveClientGroup(organizationId, clientId);
-      classification = await classifyClientJobs(scope.jobs, clientId, group);
-      jobs = classification.counted;
-    }
+    const { getClientJobs } = await import("./client-jobs-server");
+    const unifiedResult = await getClientJobs(clientId);
+    const jobs = unifiedResult.jobs;
 
     const { data: activityRows, error: activityError } = await supabase
       .from("activity_logs")
@@ -477,7 +590,7 @@ export async function getClient360RelationshipProfileAction(
     const persistedTimeline: TimelineActivity[] = (activityRows ?? [])
       .filter((row) => {
         const payload = row.payload as Record<string, unknown> | null;
-        return payload?.client_id === requested.id;
+        return payload?.client_id === unifiedResult.clientId;
       })
       .map((row) => {
         const payload = row.payload as Record<string, unknown>;
@@ -492,11 +605,11 @@ export async function getClient360RelationshipProfileAction(
         };
       });
 
-    const isDone = (j: any) => j.status_class === "completed" && !!j.upload_date;
+    const isDone = (j: any) => j.statusClass === "completed" && !!j.uploadDate;
     const completed = jobs.filter(isDone);
     const pending = jobs.filter((j) => !isDone(j));
     const active = pending;
-    const totalSkus = jobs.reduce((sum, j) => sum + (j.sku_count ?? j.image_count ?? 0), 0);
+    const totalSkus = jobs.reduce((sum, j) => sum + (j.skuCount ?? j.imageCount ?? 0), 0);
 
     const identity = await getSessionIdentity();
     const canViewBilling = ["admin", "finance"].includes(identity?.role ?? "");
@@ -506,28 +619,31 @@ export async function getClient360RelationshipProfileAction(
 
     const deals: DealProject[] = jobs.slice(0, 30).map((j) => {
       const done = isDone(j);
-      return { id: j.record_id, name: j.title ?? "Not added", type: "Studio Batch", stage: done ? "Completed" : "In Delivery", value: 0, expectedClose: j.due_date ?? j.received_date ?? "", owner: j.assignee ?? "Not added", probability: done ? 100 : 75, progressPct: done ? 100 : 50, health: done ? "good" : "warning" };
+      return { id: j.recordId, name: j.title ?? "Not added", type: "Studio Batch", stage: done ? "Completed" : "In Delivery", value: 0, expectedClose: j.dueDate ?? j.receivedDate ?? "", owner: j.assignee ?? "Not added", probability: done ? 100 : 75, progressPct: done ? 100 : 50, health: done ? "good" : "warning" };
     });
     const timeline: TimelineActivity[] = [
       ...persistedTimeline,
       ...jobs.slice(0, 50).map((j) => ({
-      id: j.record_id, type: "deal" as const, title: j.title ?? "Not added",
-      summary: String(j.board_name ?? "Not added") + " - " + String(j.status ?? "—"),
-      author: j.assignee ?? "Not added", timestamp: j.received_date ?? scope.generatedAt,
+      id: j.recordId, type: "deal" as const, title: j.title ?? "Not added",
+      summary: String(j.boardName ?? "Not added") + " - " + String(j.status ?? "—"),
+      author: j.assignee ?? "Not added", timestamp: j.receivedDate ?? new Date().toISOString(),
       })),
     ];
     const actions: NextBestAction[] = pending.slice(0, 3).map((j) => ({
-      id: "live-action-" + j.record_id, priority: "high", category: "Production",
+      id: "live-action-" + j.recordId, priority: "high", category: "Production",
       title: "Review " + String(j.title ?? "Not added"),
       reason: "This job is still marked " + String(j.status ?? "—") + ".", impact: "—",
-      dueDate: j.due_date ?? "—", actionLabel: "Review job", actionType: "review",
+      dueDate: j.dueDate ?? "—", actionLabel: "Review job", actionType: "review",
     }));
 
-    const profile: Client360Profile & { _liveMeta?: any } = {
-      id: requested.id, name: canonicalName, legalName: canonicalName, domain: "", industry: "Not added", hqLocation: "Not added", timezone: "Asia/Kolkata",
+    const { getLiveJobScope } = await import("./live-job-scope");
+    const scope = await getLiveJobScope(organizationId);
+
+    const profile: Client360Profile & { _liveMeta?: any; aliases?: string[]; allJobs?: any[] } = {
+      id: unifiedResult.clientId, name: unifiedResult.clientName, legalName: unifiedResult.clientName, domain: "", industry: "Not added", hqLocation: "Not added", timezone: "Asia/Kolkata",
       accountOwner: { name: "Not added", email: "", role: "Not added" }, lifecycleStage: active.length ? "Active" : "Lead",
       financials: { lifetimeValue: 0, arr: 0, revenueYtd: 0, contractStartDate: "", contractRenewalDate: "", renewalDaysLeft: 0, contractTier: "Production" },
-      kpis: { revenueYtd: 0, openDealsCount: active.length, openDealsValue: 0, openTicketsCount: 0, urgentTicketsCount: 0, lastContactDate: "", npsScore: 0, csatScore: 0, totalJobsCount: jobs.length, activeBatchesCount: new Set(active.map((j) => j.batch_id ?? j.record_id)).size, avgTatDays: 0, totalSkusCount: totalSkus, overdueInvoicesCount: 0 },
+      kpis: { revenueYtd: 0, openDealsCount: active.length, openDealsValue: 0, openTicketsCount: 0, urgentTicketsCount: 0, lastContactDate: "", npsScore: 0, csatScore: 0, totalJobsCount: jobs.length, activeBatchesCount: new Set(active.map((j) => j.batchId ?? j.recordId)).size, avgTatDays: 0, totalSkusCount: totalSkus, overdueInvoicesCount: 0 },
       nextBestActions: actions, keyContacts: [], dealsAndProjects: deals,
       billing: {
         arr: 0, mrr: 0, lifetimeValue: 0,
@@ -540,6 +656,7 @@ export async function getClient360RelationshipProfileAction(
       recentWins: completed.length ? [String(completed.length) + " jobs completed"] : [], recentIssues: pending.length ? [String(pending.length) + " jobs pending"] : [], assignedTeam: [], tags: [], socialLinks: {},
       dataSources: [{ name: "Live job scope", type: "database", provider: invoiceConfig?.length ? "Configured" : "Not added", status: "synced", lastSyncedText: "Data as of " + new Date(scope.generatedAt).toLocaleString(), lastSyncedIso: scope.generatedAt }],
       canViewBilling,
+      aliases: unifiedResult.aliases,
       _liveMeta: {
         generatedAt: scope.generatedAt,
         unmatchedClients: scope.unmatchedClients,
@@ -554,6 +671,7 @@ export async function getClient360RelationshipProfileAction(
           ...scope.unlinkedReferences.map(() => "Unlinked mirror reference"),
         ],
       },
+      allJobs: unifiedResult.jobs,
     };
     return { data: profile, error: null, status: 200 };
   } catch (error) {

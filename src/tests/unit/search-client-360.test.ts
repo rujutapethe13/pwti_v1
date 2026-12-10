@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeSearchText, isTextMatch } from "@/features/client-360/search-service";
+import { normalizeSearchText, isTextMatch, resolveCellDisplayText } from "@/features/client-360/search-service";
 
 describe("Client 360 Search Service Matching", () => {
   it("matches Levi's when searching for levis (handles apostrophes and casing)", () => {
@@ -22,6 +22,14 @@ describe("Client 360 Search Service Matching", () => {
 
   it("normalizes text cleanly", () => {
     expect(normalizeSearchText("LEVI'S")).toBe("levis");
-    expect(normalizeSearchText("House & Kinder")).toBe("house&kinder");
+    expect(normalizeSearchText("House & Kinder")).toBe("houseandkinder");
+  });
+
+  it("resolves a populated job-type option instead of treating its source cell as empty", () => {
+    expect(resolveCellDisplayText(
+      { options: [{ id: "type-product", label: "Product" }] },
+      "type-product",
+      null,
+    )).toBe("Product");
   });
 });

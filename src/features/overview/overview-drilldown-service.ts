@@ -28,6 +28,7 @@ export interface OverviewDrilldownItem {
   days_from_today: number | null;
   bucket: string;
   priority: string | null;
+  detail_note?: string | null;
   sku_volume: number;
   is_finished: boolean;
   assigned_to_me: boolean;

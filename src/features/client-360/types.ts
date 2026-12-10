@@ -283,3 +283,59 @@ export interface Client360ResolvedClient {
    */
   aliases: string[];
 }
+
+// ── Analytics types ────────────────────────────────────────────────────────────
+
+export interface ClientAnalyticsDateRange { from: string; to: string; }
+
+export interface ClientAnalyticsJob {
+  recordId: string;
+  boardId: string;
+  boardName: string;
+  boardSlug: string | null;
+  title: string;
+  client: string | null;
+  jobType: string | null;
+  status: string | null;
+  receivedDate: string | null;
+  uploadDate: string | null;
+  dueDate: string | null;
+  skuCount: number | null;
+}
+
+export interface ClientAnalytics {
+  kpis: {
+    totalJobs: number;
+    inProgress: number;
+    done: number;
+    notStarted: number;
+    noStatus: number;
+    totalSkus: number;
+    totalImages: number;
+    avgTurnaroundDays: number | null;
+    turnaroundUsed: number;
+    turnaroundExcluded: number;
+    shareOfStudioVolume: number;
+  };
+  statusBreakdown: Array<{ status: string; count: number }>;
+  jobTypeMix: Array<{ jobType: string; count: number }>;
+  jobs: ClientAnalyticsJob[];
+  jobsByBoard: Array<{
+    boardId: string;
+    boardName: string;
+    volume: number;
+    sortDate: string | null;
+    done: number;
+    inProgress: number;
+    notStarted: number;
+    noStatus: number;
+  }>;
+  skuByMonth: Array<{ month: string; skus: number }>;
+  receivedVsCompletedByMonth: Array<{ month: string; received: number; completed: number }>;
+  turnaroundByMonth: Array<{ month: string; avgDays: number | null }>;
+  studioAvgTurnaroundDays: number | null;
+  workloadByOwner: Array<{ owner: string; count: number }>;
+  recentJobs: Array<{ name: string; board: string; jobType: string | null; receivedDate: string | null; uploadDate: string | null; status: string | null }>;
+  coverage: { withoutReceivedDate: number; withoutUploadDate: number };
+  boardsContributing: Array<{ boardId: string; boardName: string; volume: number }>;
+}

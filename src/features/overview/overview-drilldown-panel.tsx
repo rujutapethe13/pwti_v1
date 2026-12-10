@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { formatDaysAwayBadgeText } from "@/features/client-360/activity-drilldown-panel";
+import { boardItemHref } from "@/features/boards/engine/record-deep-link";
 import type {
   OverviewDrilldownItem,
   OverviewDrilldownPayload,
@@ -63,6 +64,9 @@ export interface OverviewDrilldownPanelProps {
   selectedDateFilter?: string | null;
   onClearDateFilter?: () => void;
   onClose: () => void;
+  inline?: boolean;
+  title?: string;
+  countUnit?: string;
 }
 
 function defaultGroupByForTarget(target: OverviewDrilldownTarget): OverviewGroupBy {
@@ -104,6 +108,9 @@ export function OverviewDrilldownPanel({
   selectedDateFilter = null,
   onClearDateFilter,
   onClose,
+  inline = false,
+  title,
+  countUnit = "jobs",
 }: OverviewDrilldownPanelProps) {
   // Search is always empty by default and never persisted
   const [searchQuery, setSearchQuery] = useState("");
@@ -122,7 +129,7 @@ export function OverviewDrilldownPanel({
     setBusiestScope("top");
     setGroupBy(defaultGroupByForTarget(activeTarget));
     setCollapsedGroups(new Set());
-  }, [activeTarget, selectedDateFilter]);
+  }, [activeTarget, selectedDateFilter, title]);
 
   const topClientName = data.resolvedSummary.busiestClient?.name ?? null;
 
@@ -192,6 +199,7 @@ export function OverviewDrilldownPanel({
   }, [filteredItems, groupBy]);
 
   const panelTitle = useMemo(() => {
+    if (title) return title;
     if (selectedDateFilter) {
       return `Jobs received on ${selectedDateFilter}`;
     }
@@ -219,7 +227,7 @@ export function OverviewDrilldownPanel({
       default:
         return "Overview details";
     }
-  }, [activeTarget, data.range.from, data.range.to, data.resolvedSummary, data.today, selectedDateFilter, topClientName]);
+  }, [activeTarget, data.range.from, data.range.to, data.resolvedSummary, data.today, selectedDateFilter, title, topClientName]);
 
   const toggleGroup = (key: string) => {
     setCollapsedGroups((prev) => {
@@ -278,14 +286,18 @@ export function OverviewDrilldownPanel({
     URL.revokeObjectURL(url);
   };
 
+  const PanelContainer = inline ? "div" : Card;
+
   return (
-    <Card className="border-primary/40 bg-card overflow-hidden border-2 shadow-sm">
+    <PanelContainer className={inline
+      ? "overflow-hidden rounded-lg border border-border/70 bg-background"
+      : "border-primary/40 bg-card overflow-hidden border-2 shadow-sm"}>
       {/* Header */}
       <div className="bg-primary/5 border-border/70 flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <h3 className="text-foreground text-sm font-semibold">{panelTitle}</h3>
           <Badge variant="default" className="text-xs">
-            {filteredItems.length} {filteredItems.length === 1 ? "job" : "jobs"}
+            {filteredItems.length} {filteredItems.length === 1 ? countUnit.replace(/s$/, "") : countUnit}
           </Badge>
           {selectedDateFilter && onClearDateFilter && (
             <Button
@@ -520,7 +532,7 @@ export function OverviewDrilldownPanel({
           </p>
         </div>
       ) : (
-        <div className="divide-border/70 max-h-[460px] divide-y overflow-y-auto">
+        <div className={`divide-border/70 ${inline ? "max-h-[360px] overflow-auto" : "max-h-[460px] overflow-y-auto"} divide-y`}>
           {groupedItems.map(([groupKey, rows]) => {
             const isCollapsed = collapsedGroups.has(groupKey);
             return (
@@ -544,10 +556,10 @@ export function OverviewDrilldownPanel({
                 </button>
 
                 {!isCollapsed && (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead>
-                        <tr className="border-border/60 text-muted-foreground border-b text-[11px] uppercase">
+                  <div className={inline ? "" : "overflow-x-auto"}>
+                    <table className={`w-full ${inline ? "min-w-[920px] " : ""}text-left text-xs`}>
+                      <thead className={inline ? "sticky top-0 z-10 bg-background" : undefined}>
+                        <tr className={`border-border/60 text-muted-foreground border-b ${inline ? "bg-background " : ""}text-[11px] uppercase`}>
                           <th className="px-5 py-2 font-medium">Job / Item</th>
                           <th className="px-3 py-2 font-medium">Client</th>
                           <th className="px-3 py-2 font-medium">Board</th>
@@ -567,7 +579,7 @@ export function OverviewDrilldownPanel({
                           const daysBadge = row.completed_date
                             ? formatDaysAwayBadgeText(row.days_from_today)
                             : { text: "Not uploaded", tone: "neutral" as const };
-                          const openHref = `/${row.board_slug ?? row.board_id}?record=${row.item_id}`;
+                          const openHref = boardItemHref(row.board_slug, row.board_id, [row.item_id]);
                           return (
                             <tr
                               key={row.item_id}
@@ -655,6 +667,8 @@ export function OverviewDrilldownPanel({
                                   <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                                     {row.turnaround_days}d turnaround
                                   </span>
+                                ) : row.detail_note ? (
+                                  <span className="text-muted-foreground text-[11px]">{row.detail_note}</span>
                                 ) : (
                                   <span
                                     className={cn(
@@ -691,6 +705,6 @@ export function OverviewDrilldownPanel({
           })}
         </div>
       )}
-    </Card>
+    </PanelContainer>
   );
 }
