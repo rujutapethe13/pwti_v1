@@ -16,8 +16,10 @@ Required server environment variables:
 - `BACKUP_ENCRYPTION_KEY`
 - `SUPABASE_SERVICE_ROLE_KEY`
 
-The app's startup check names any missing required variable without printing
-its value. `BACKUP_ENCRYPTION_KEY` must decode from base64 to exactly 32 bytes.
+The app's startup check names any missing required variable (without printing
+its value) in the server log and disables only the backup endpoints until they
+are set; the rest of the app keeps serving. This matters on Preview
+deployments, where production-scoped variables do not apply. `BACKUP_ENCRYPTION_KEY` must decode from base64 to exactly 32 bytes.
 
 ## What is saved
 

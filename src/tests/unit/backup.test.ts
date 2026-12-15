@@ -5,6 +5,7 @@ import { buildBoardWorkbook, workbookToBuffer, writeBoardWorkbookToTemp } from "
 import { decryptRefreshToken, encryptRefreshToken } from "@/lib/backup/crypto";
 import { sanitizeBackupName } from "@/lib/backup/names";
 import { selectBackupFoldersForDeletion } from "@/lib/backup/retention";
+import { assertBackupEnvironment, missingBackupEnvironment } from "@/lib/backup/env";
 
 describe("backup helpers", () => {
   beforeEach(() => {
@@ -31,6 +32,34 @@ describe("backup helpers", () => {
     expect(encrypted).not.toContain("refresh-token-value");
     expect(decryptRefreshToken(encrypted)).toBe("refresh-token-value");
     expect(() => decryptRefreshToken(`${encrypted.slice(0, -2)}aa`)).toThrow();
+  });
+
+  it("reports missing backup environment variables by name only", () => {
+    const names = [
+      "MS_CLIENT_ID",
+      "MS_CLIENT_SECRET",
+      "MS_TENANT_ID",
+      "MS_REDIRECT_URI",
+      "CRON_SECRET",
+      "BACKUP_ENCRYPTION_KEY",
+      "SUPABASE_SERVICE_ROLE_KEY",
+    ];
+    const saved = new Map(names.map((name) => [name, process.env[name]]));
+    try {
+      for (const name of names) delete process.env[name];
+      process.env.MS_CLIENT_ID = "  ";
+      expect(missingBackupEnvironment()).toEqual(names);
+      expect(() => assertBackupEnvironment()).toThrow(/MS_CLIENT_ID, MS_CLIENT_SECRET/);
+
+      for (const name of names) process.env[name] = "x";
+      expect(missingBackupEnvironment()).toEqual([]);
+      expect(() => assertBackupEnvironment()).not.toThrow();
+    } finally {
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
   });
 
   it("generates a styled workbook with the required board sheets and metadata", async () => {

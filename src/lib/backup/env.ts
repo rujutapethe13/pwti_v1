@@ -10,8 +10,12 @@ const REQUIRED_BACKUP_ENV = [
   "SUPABASE_SERVICE_ROLE_KEY",
 ] as const;
 
+export function missingBackupEnvironment(): string[] {
+  return REQUIRED_BACKUP_ENV.filter((name) => !process.env[name]?.trim());
+}
+
 export function assertBackupEnvironment(): void {
-  const missing = REQUIRED_BACKUP_ENV.filter((name) => !process.env[name]?.trim());
+  const missing = missingBackupEnvironment();
   if (missing.length) {
     throw new Error(
       `PowerWeave backup startup check failed. Set the following environment variables: ${missing.join(", ")}`,
