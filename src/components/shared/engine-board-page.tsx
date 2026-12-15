@@ -206,6 +206,15 @@ export function EngineBoardPage({ data }: EngineBoardPageProps) {
     setTitleColumnLabel(resolveTitleColumnLabel(board.titleColumnLabel));
   }, [board.id]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("backupCapture") !== "1") return;
+    const requestedViewId = params.get("backupView");
+    if (requestedViewId && boardViews.some((view) => view.id === requestedViewId)) {
+      setActiveViewId(requestedViewId);
+    }
+  }, [board.id, boardViews]);
+
   // The pinned title column header label. Stored on the board itself, never
   // derived from `columns[0]`.
   const [titleColumnLabel, setTitleColumnLabel] = useState<string>(
@@ -2008,20 +2017,25 @@ setImporting(true);
               )}
             </div>
           )}
-          <ViewEngine
-            boardData={boardData}
-            view={boardViews.find((v) => v.id === activeViewId) ?? boardViews[0]}
-            views={boardViews}
-            onViewChange={setActiveViewId}
-            onUpdateView={handleUpdateView}
-            onCellChange={handleCellChange}
-            onRecordCreate={handleRecordCreate}
-            onNewItem={handleNewItem}
-            onBulkNewItem={handleBulkNewItem}
-            onRecordTitleChange={handleRecordTitleChange}
-            onBulkCellChange={handleBulkCellChange}
-            onBulkRecordTitleChange={handleBulkRecordTitleChange}
-            columnOps={{
+          <div
+            data-backup-capture-root
+            data-backup-view-id={activeViewId}
+            data-backup-view-ready={boardViews.some((view) => view.id === activeViewId) ? "true" : "false"}
+          >
+            <ViewEngine
+              boardData={boardData}
+              view={boardViews.find((v) => v.id === activeViewId) ?? boardViews[0]}
+              views={boardViews}
+              onViewChange={setActiveViewId}
+              onUpdateView={handleUpdateView}
+              onCellChange={handleCellChange}
+              onRecordCreate={handleRecordCreate}
+              onNewItem={handleNewItem}
+              onBulkNewItem={handleBulkNewItem}
+              onRecordTitleChange={handleRecordTitleChange}
+              onBulkCellChange={handleBulkCellChange}
+              onBulkRecordTitleChange={handleBulkRecordTitleChange}
+              columnOps={{
               onColumnRename: handleColumnRename,
               onColumnDuplicate: handleColumnDuplicate,
               onColumnDuplicateWithValues: handleColumnDuplicateWithValues,
@@ -2048,8 +2062,8 @@ setImporting(true);
                columnWidths: boardViews.find((v) => v.id === activeViewId)?.columnWidths ?? {},
               titleColumnLabel,
               onTitleColumnRename: handleTitleColumnRename,
-            }}
-            groupOps={{
+              }}
+              groupOps={{
               onAddGroup: handleAddGroup,
               onRenameGroup: handleRenameGroup,
               onDeleteGroup: handleDeleteGroup,
@@ -2061,16 +2075,17 @@ setImporting(true);
               onToggleGroupCollapse: handleToggleGroupCollapse,
               onUpdateGroupTitleColumnLabel: handleUpdateGroupTitleColumnLabel,
               onUpdateGroupColumnMode: handleUpdateGroupColumnMode,
-            }}
-            onBulkArchive={handleBulkArchive}
-            onBulkDelete={handleBulkDelete}
-            onRowDelete={handleRowDelete}
-            onRowDuplicate={handleRowDuplicate}
-            onMoveToGroup={handleMoveToGroup}
-            onMoveToStatus={handleMoveToStatus}
-            bulkArchiveLoading={bulkArchiveLoading}
-            bulkDeleteLoading={bulkDeleteLoading}
-          />
+              }}
+              onBulkArchive={handleBulkArchive}
+              onBulkDelete={handleBulkDelete}
+              onRowDelete={handleRowDelete}
+              onRowDuplicate={handleRowDuplicate}
+              onMoveToGroup={handleMoveToGroup}
+              onMoveToStatus={handleMoveToStatus}
+              bulkArchiveLoading={bulkArchiveLoading}
+              bulkDeleteLoading={bulkDeleteLoading}
+            />
+          </div>
 
           {pasteProgress && (
             <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-xs shadow-lg">

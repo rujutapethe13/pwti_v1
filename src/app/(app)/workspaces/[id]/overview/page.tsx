@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import Link from "next/link";
 
 import { Card } from "@/components/ui/card";
 import { getSessionIdentity } from "@/lib/rbac/resolve";
@@ -45,10 +46,19 @@ export default async function WorkspaceOverviewPage({
     members: [],
     activity: [],
   };
+  const canManageWorkspace = access === "owner" || access === "edit";
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-8 px-6 py-10 sm:px-8 lg:px-12">
       <WorkspaceHeaderSection workspace={overview.workspace} />
+      {canManageWorkspace && (
+        <Link
+          href={`/workspaces/${encodeURIComponent(workspaceId)}/settings/backup`}
+          className="inline-flex items-center rounded-md border border-border px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+        >
+          Backup settings
+        </Link>
+      )}
 
       <PendingJobsCalloutSection totalPending={overview.totalPending} />
 
