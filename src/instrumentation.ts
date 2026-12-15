@@ -1,4 +1,4 @@
-import { missingBackupEnvironment } from "@/lib/backup/env";
+import { missingBackupRuntimeEnvironment } from "@/lib/backup/env";
 
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME === "nodejs") {
@@ -6,7 +6,7 @@ export async function register(): Promise<void> {
     // deployments, where production-scoped env vars do not apply) must not
     // take down the whole app. Backup routes fail closed per-request when
     // their configuration is incomplete.
-    const missing = missingBackupEnvironment();
+    const missing = missingBackupRuntimeEnvironment();
     if (missing.length) {
       console.error(
         `[backup] OneDrive backups are not configured. Missing environment variables: ${missing.join(", ")}. ` +

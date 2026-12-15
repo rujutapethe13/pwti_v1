@@ -81,9 +81,9 @@ export async function refreshAccessToken(workspaceId: string): Promise<string> {
 
   const row = connection as GraphConnection;
   const refreshToken = decryptRefreshToken(row.refresh_token_encrypted);
-  const tenant = process.env.MS_TENANT_ID;
-  const clientId = process.env.MS_CLIENT_ID;
-  const clientSecret = process.env.MS_CLIENT_SECRET;
+  const tenant = process.env.MS_TENANT_ID?.trim();
+  const clientId = process.env.MS_CLIENT_ID?.trim();
+  const clientSecret = process.env.MS_CLIENT_SECRET?.trim();
   if (!tenant || !clientId || !clientSecret) {
     throw new Error("Microsoft OAuth environment variables are not configured");
   }

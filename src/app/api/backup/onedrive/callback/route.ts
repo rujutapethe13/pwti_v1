@@ -4,6 +4,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { requireWorkspaceBackupAdmin } from "@/lib/backup/auth";
 import { encryptRefreshToken } from "@/lib/backup/crypto";
+import { getMicrosoftOAuthEnvironment } from "@/lib/backup/env";
 import { recordConnection } from "@/lib/backup/run";
 
 export const runtime = "nodejs";
@@ -23,9 +24,8 @@ function equalSafe(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-function getStateWorkspaceId(state: string): string | null {
+function getStateWorkspaceId(state: string, secret: string): string | null {
   const [payload, signature, extra] = state.split(".");
-  const secret = process.env.MS_CLIENT_SECRET;
   if (!payload || !signature || extra || !secret) return null;
   const expected = createHmac("sha256", secret).update(payload).digest("base64url");
   if (!equalSafe(expected, signature)) return null;
@@ -66,9 +66,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     error: request.nextUrl.searchParams.get("error") ?? undefined,
   });
   if (!query.success) return NextResponse.json({ error: "Invalid OneDrive authorization response" }, { status: 400 });
+  const oauth = getMicrosoftOAuthEnvironment();
+  if (oauth.missing.length) {
+    console.error(
+      `[backup] OneDrive OAuth configuration is missing or invalid: ${oauth.missing.join(", ")}`,
+    );
+    return NextResponse.json({ error: "OneDrive connection is not configured" }, { status: 500 });
+  }
   const state = query.data.state;
   const cookieState = request.cookies.get("pw_backup_oauth_state")?.value ?? "";
-  const workspaceId = getStateWorkspaceId(state);
+  const workspaceId = getStateWorkspaceId(state, oauth.values.MS_CLIENT_SECRET);
   if (!workspaceId || !cookieState || !equalSafe(cookieState, state)) {
     return NextResponse.json({ error: "Invalid or expired OneDrive authorization state" }, { status: 400 });
   }
@@ -81,13 +88,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   try {
     const { userId } = await requireWorkspaceBackupAdmin(workspaceId);
-    const clientId = process.env.MS_CLIENT_ID;
-    const clientSecret = process.env.MS_CLIENT_SECRET;
-    const tenantId = process.env.MS_TENANT_ID;
-    const redirectUri = process.env.MS_REDIRECT_URI;
-    if (!clientId || !clientSecret || !tenantId || !redirectUri) {
-      throw new Error("Microsoft OAuth configuration is incomplete");
-    }
+    const {
+      MS_CLIENT_ID: clientId,
+      MS_CLIENT_SECRET: clientSecret,
+      MS_TENANT_ID: tenantId,
+      MS_REDIRECT_URI: redirectUri,
+    } = oauth.values;
 
     const tokenResponse = await fetch(
       `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`,

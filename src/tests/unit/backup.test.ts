@@ -5,7 +5,11 @@ import { buildBoardWorkbook, workbookToBuffer, writeBoardWorkbookToTemp } from "
 import { decryptRefreshToken, encryptRefreshToken } from "@/lib/backup/crypto";
 import { sanitizeBackupName } from "@/lib/backup/names";
 import { selectBackupFoldersForDeletion } from "@/lib/backup/retention";
-import { assertBackupEnvironment, missingBackupEnvironment } from "@/lib/backup/env";
+import {
+  assertBackupEnvironment,
+  getMicrosoftOAuthEnvironment,
+  missingBackupEnvironment,
+} from "@/lib/backup/env";
 
 describe("backup helpers", () => {
   beforeEach(() => {
@@ -54,6 +58,28 @@ describe("backup helpers", () => {
       for (const name of names) process.env[name] = "x";
       expect(missingBackupEnvironment()).toEqual([]);
       expect(() => assertBackupEnvironment()).not.toThrow();
+    } finally {
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  });
+
+  it("accepts the common tenant and flags blank or quoted Microsoft OAuth values", () => {
+    const names = ["MS_CLIENT_ID", "MS_CLIENT_SECRET", "MS_TENANT_ID", "MS_REDIRECT_URI"];
+    const saved = new Map(names.map((name) => [name, process.env[name]]));
+    try {
+      process.env.MS_CLIENT_ID = " client-id ";
+      process.env.MS_CLIENT_SECRET = " client-secret ";
+      process.env.MS_TENANT_ID = "common";
+      process.env.MS_REDIRECT_URI = " https://example.test/callback ";
+      expect(getMicrosoftOAuthEnvironment().missing).toEqual([]);
+      expect(getMicrosoftOAuthEnvironment().values.MS_TENANT_ID).toBe("common");
+
+      process.env.MS_CLIENT_SECRET = '"client-secret"';
+      process.env.MS_REDIRECT_URI = " ";
+      expect(getMicrosoftOAuthEnvironment().missing).toEqual(["MS_CLIENT_SECRET", "MS_REDIRECT_URI"]);
     } finally {
       for (const [name, value] of saved) {
         if (value === undefined) delete process.env[name];

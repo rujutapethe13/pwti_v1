@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireWorkspaceBackupAdmin } from "@/lib/backup/auth";
+import { getMicrosoftOAuthEnvironment } from "@/lib/backup/env";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,13 +18,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   try {
     const { workspaceId } = await requireWorkspaceBackupAdmin(parsed.data.workspaceId);
-    const clientId = process.env.MS_CLIENT_ID;
-    const tenantId = process.env.MS_TENANT_ID;
-    const redirectUri = process.env.MS_REDIRECT_URI;
-    const clientSecret = process.env.MS_CLIENT_SECRET;
-    if (!clientId || !tenantId || !redirectUri || !clientSecret) {
-      throw new Error("Microsoft OAuth configuration is incomplete");
+    const oauth = getMicrosoftOAuthEnvironment();
+    if (oauth.missing.length) {
+      console.error(
+        `[backup] OneDrive OAuth configuration is missing or invalid: ${oauth.missing.join(", ")}`,
+      );
+      return NextResponse.json({ error: "OneDrive connection is not configured" }, { status: 500 });
     }
+    const { MS_CLIENT_ID: clientId, MS_TENANT_ID: tenantId, MS_REDIRECT_URI: redirectUri, MS_CLIENT_SECRET: clientSecret } = oauth.values;
 
     const nonce = randomBytes(32).toString("base64url");
     const payload = Buffer.from(JSON.stringify({ workspaceId, nonce })).toString("base64url");
@@ -51,7 +53,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   } catch (error) {
     const status = "status" in (error as object) ? Number((error as { status: number }).status) : 500;
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Could not start OneDrive connection" },
+      { error: error instanceof Error && status !== 500 ? error.message : "Could not start OneDrive connection" },
       { status },
     );
   }
