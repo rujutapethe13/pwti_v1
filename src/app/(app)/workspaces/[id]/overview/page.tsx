@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { HardDriveDownload } from "lucide-react";
 
 import { Card } from "@/components/ui/card";
 import { getSessionIdentity } from "@/lib/rbac/resolve";
@@ -52,12 +53,23 @@ export default async function WorkspaceOverviewPage({
     <div className="mx-auto max-w-[1440px] space-y-8 px-6 py-10 sm:px-8 lg:px-12">
       <WorkspaceHeaderSection workspace={overview.workspace} />
       {canManageWorkspace && (
-        <Link
-          href={`/workspaces/${encodeURIComponent(workspaceId)}/settings/backup`}
-          className="inline-flex items-center rounded-md border border-border px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
-        >
-          Backup settings
-        </Link>
+        <Card className="flex flex-col gap-3 border-border/60 p-4 shadow-none sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <HardDriveDownload className="size-4" aria-hidden="true" />
+            </div>
+            <div>
+              <p className="text-sm font-medium text-foreground">OneDrive backups</p>
+              <p className="text-xs text-muted-foreground">Protect workspace boards, views, and data with a OneDrive backup.</p>
+            </div>
+          </div>
+          <Link
+            href={`/workspaces/${encodeURIComponent(workspaceId)}/settings/backup`}
+            className="inline-flex items-center justify-center rounded-md border border-border px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+          >
+            Backup settings
+          </Link>
+        </Card>
       )}
 
       <PendingJobsCalloutSection totalPending={overview.totalPending} />

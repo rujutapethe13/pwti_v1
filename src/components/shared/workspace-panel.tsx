@@ -16,6 +16,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   FileText,
+  HardDriveDownload,
   Users,
   Receipt,
   Palette,
@@ -142,6 +143,7 @@ export function WorkspacePanel() {
     hasHydrated,
     renameBoardInState,
   } = useWorkspace();
+  const { canManage: canManageWorkspace } = useWorkspacePermission(activeWorkspaceId);
 
   const [showDropdown, setShowDropdown] = useState(false);
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
@@ -389,6 +391,18 @@ export function WorkspacePanel() {
                 <Grid3X3 className="size-4" aria-hidden="true" />
                 Manage workspace
               </DropdownMenuItem>
+              {canManageWorkspace && activeWorkspaceId && (
+                <DropdownMenuItem
+                  className="gap-2 rounded-sm"
+                  onClick={() => {
+                    setWorkspaceMenuOpen(false);
+                    router.push(`/workspaces/${encodeURIComponent(activeWorkspaceId)}/settings/backup`);
+                  }}
+                >
+                  <HardDriveDownload className="size-4" aria-hidden="true" />
+                  OneDrive backups
+                </DropdownMenuItem>
+              )}
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger className="gap-2 rounded-sm">
                   <Pencil className="size-4" aria-hidden="true" />
@@ -974,7 +988,17 @@ export function WorkspacePanel() {
                 />
               </div>
             </div>
-            <div className="mt-4 flex justify-end">
+            <div className="mt-4 flex items-center justify-between gap-2">
+              {canManageWorkspace && activeWorkspaceId ? (
+                <Link
+                  href={`/workspaces/${encodeURIComponent(activeWorkspaceId)}/settings/backup`}
+                  onClick={() => setShowManage(false)}
+                  className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-accent"
+                >
+                  <HardDriveDownload className="size-3.5" aria-hidden="true" />
+                  OneDrive backups
+                </Link>
+              ) : <span />}
               <button onClick={() => setShowManage(false)} className="rounded-md px-3 py-1.5 text-xs hover:bg-accent">
                 Close
               </button>
