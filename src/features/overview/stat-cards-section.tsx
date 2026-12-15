@@ -172,6 +172,7 @@ function emptyRangeDescription(data: StatCardsResult): string {
 
 interface StatCardsSectionProps {
   rangeId: TimeRangeId;
+  workspaceQuery?: string;
   /** Bounds for a "Custom range" selection. */
   customRange?: CustomRange | null;
   /** Additive: currently selected stat card for inline drilldown */
@@ -199,6 +200,7 @@ interface StatCardsSectionProps {
  */
 export function StatCardsSection({
   rangeId,
+  workspaceQuery = "workspace=all",
   customRange,
   activeCardId = null,
   onSelectCard,
@@ -220,7 +222,7 @@ export function StatCardsSection({
     setIsLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/overview/stats?${rangeQuery}&range=${rangeId}`, {
+      const res = await fetch(`/api/overview/stats?${rangeQuery}&range=${rangeId}&${workspaceQuery}`, {
         cache: "no-store",
       });
       if (!res.ok) {
@@ -234,7 +236,7 @@ export function StatCardsSection({
     } finally {
       setIsLoading(false);
     }
-  }, [rangeQuery, rangeId]);
+  }, [rangeQuery, rangeId, workspaceQuery]);
 
   useEffect(() => {
     load();

@@ -2,8 +2,8 @@
 import { NextResponse } from "next/server";
 import { format } from "date-fns";
 
-import { getUserOrganizationId } from "@/lib/organization";
 import { createServiceClient } from "@/lib/supabase/server";
+import { intersectBoardIds, resolveOverviewWorkspaceScope } from "@/lib/workspace-scope-server";
 import { fetchLiveJobScope, timeApi } from "@/lib/board-data-cache";
 import { narrowAllTimeRange, parseTimeRangeQuery, timeRangeQueryString } from "@/features/overview/time-range";
 import { fetchDataBounds } from "@/features/overview/data-bounds";
@@ -14,7 +14,8 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
   return timeApi("/api/overview", async () => {
     try {
-    const organizationId = await getUserOrganizationId();
+    const workspaceScope = await resolveOverviewWorkspaceScope(request.nextUrl.searchParams.get("workspace"));
+    const organizationId = workspaceScope.organizationId;
     if (!organizationId) {
       return NextResponse.json({ error: "Unable to determine organization. Please ensure you are a member of a workspace." }, { status: 401 });
     }
@@ -23,17 +24,22 @@ export async function GET(request: NextRequest) {
     const range = parseTimeRangeQuery(request.nextUrl.searchParams);
     const forceRefresh = request.nextUrl.searchParams.get("refresh") === "1";
     const scope = await fetchLiveJobScope(organizationId, { forceRefresh });
-    const dataBounds = await fetchDataBounds(supabase, organizationId, null);
+    const dataBounds = await fetchDataBounds(supabase, organizationId, workspaceScope.workspaceIds);
     const window = narrowAllTimeRange(range, dataBounds);
 
-    const boardIds = (request.nextUrl.searchParams.get("boards") ?? "")
+    const requestedBoardIds = (request.nextUrl.searchParams.get("boards") ?? "")
       .split(",")
       .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id));
+    const boardIds = intersectBoardIds(requestedBoardIds, workspaceScope.boardIds);
 
     let jobs = scope.jobs;
+    const allowedWorkspaces = new Set(workspaceScope.workspaceIds);
+    jobs = jobs.filter((job) => job.workspace_id && allowedWorkspaces.has(job.workspace_id));
     if (boardIds.length > 0) {
       const allowed = new Set(boardIds);
       jobs = jobs.filter((j) => allowed.has(j.board_id));
+    } else {
+      jobs = [];
     }
     const inWindow = jobs.filter((j) => j.received_date && j.received_date >= window.from && j.received_date <= window.to);
 
@@ -54,14 +60,15 @@ export async function GET(request: NextRequest) {
     const ACTIVITY_LIMIT = 8;
     const fromIso = new Date(`${window.from}T00:00:00.000Z`).toISOString();
     const toIso = new Date(`${window.to}T23:59:59.999Z`).toISOString();
-    const activityResult = await supabase
+    const activityResult = workspaceScope.workspaceIds.length ? await supabase
       .from("activity_logs")
       .select("id, action, payload, created_at")
       .eq("organization_id", organizationId)
+      .in("workspace_id", workspaceScope.workspaceIds)
       .gte("created_at", fromIso)
       .lte("created_at", toIso)
       .order("created_at", { ascending: false })
-      .limit(ACTIVITY_LIMIT);
+      .limit(ACTIVITY_LIMIT) : { data: [], error: null };
 
     const actionIcon: Record<string, string> = { "record.create": "Activity", "record.update": "Clock", "record.archive": "ListChecks", "record.restore": "Activity", "record.delete": "Zap", "record.duplicate": "Activity", "record.rename": "Clock", "record.move": "Clock", "cell.update": "Clock", "board.create": "Activity", "board.update": "Clock" };
     const actionTitle: Record<string, string> = { "record.create": "New job created", "record.update": "Job updated", "record.archive": "Job archived", "record.restore": "Job restored", "record.delete": "Job deleted", "record.duplicate": "Job duplicated", "record.rename": "Job renamed", "record.move": "Job moved", "cell.update": "Field updated", "board.create": "Board created", "board.update": "Board updated" };

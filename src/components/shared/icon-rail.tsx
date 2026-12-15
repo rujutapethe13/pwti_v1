@@ -28,6 +28,8 @@ import {
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { useUser } from "@/lib/user-context";
+import { hasClient360Permission, CLIENT360_VIEW } from "@/lib/rbac/permissions";
 
 const ACCENT = "#0073ea";
 
@@ -58,6 +60,9 @@ const bottomItems = [
 
 export function IconRail() {
   const pathname = usePathname();
+  const { user, loading } = useUser();
+  const canViewClient360 = !loading && hasClient360Permission(user?.appRole, false, CLIENT360_VIEW);
+  const visibleTopItems = topItems.filter((i) => i.id !== "client-360" || canViewClient360);
   const router = useRouter();
 
   const prefetch = (href: string) => {
@@ -107,7 +112,7 @@ export function IconRail() {
       aria-label="Primary sections"
     >
       <div className="flex w-full flex-col items-center gap-0.5 px-2">
-        {topItems.map(renderItem)}
+        {visibleTopItems.map(renderItem)}
       </div>
 
       <div className="flex w-full items-center justify-center px-2">

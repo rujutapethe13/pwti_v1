@@ -779,14 +779,19 @@ async function resolveLiveJobScope(organizationId: string, filters?: LiveJobScop
       const status = resolvedStatus.trim() || null;
       const invAmt = parseNumber(cell(invAmtCol)?.value, cell(invAmtCol)?.value_text);
       const groupNameRaw = r.group_id ? (groupNameById.get(String(r.group_id)) ?? null) : null;
+      const workspaceId = r.workspace_id
+        ? String(r.workspace_id)
+        : board.workspace_id
+          ? String(board.workspace_id)
+          : null;
 
       jobs.push({
         record_id: originalRecordId,
         board_id: String(board.id),
         board_name: String(board.name),
         board_slug: (board as any).slug ?? null,
-        workspace_id: r.workspace_id ? String(r.workspace_id) : null,
-        workspace_name: r.workspace_id ? (workspaceNameById.get(String(r.workspace_id)) ?? null) : null,
+        workspace_id: workspaceId,
+        workspace_name: workspaceId ? (workspaceNameById.get(workspaceId) ?? null) : null,
         group_id: r.group_id ? String(r.group_id) : null,
         group_name: groupNameRaw,
         title,

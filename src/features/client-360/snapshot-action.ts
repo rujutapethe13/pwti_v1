@@ -2,6 +2,7 @@
 
 import { buildAbsoluteUrl } from "@/lib/url";
 import type { Client360Snapshot } from "./types";
+import { assertClient360View } from "@/lib/rbac/guards";
 
 /**
  * Fetch the aggregated Client 360 snapshot for a date range.
@@ -13,6 +14,8 @@ export async function fetchClient360SnapshotAction(
   options: { start?: string; end?: string } = {},
 ): Promise<{ data: Client360Snapshot | null; error: string | null; status: number }> {
   try {
+    const guard = await assertClient360View("client360:fetchClient360SnapshotAction");
+    if (!guard.ok) return { data: null, error: guard.reason, status: guard.status };
     const params = new URLSearchParams();
     if (options.start) params.set("start", options.start);
     if (options.end) params.set("end", options.end);

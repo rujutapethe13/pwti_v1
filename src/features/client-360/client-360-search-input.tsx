@@ -6,8 +6,12 @@ import { Search } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { useUser } from "@/lib/user-context";
+import { hasClient360Permission, CLIENT360_VIEW } from "@/lib/rbac/permissions";
 
 export function Client360SearchInput() {
+  const { user, loading } = useUser();
+  const canViewClient360 = !loading && hasClient360Permission(user?.appRole, false, CLIENT360_VIEW);
   const [value, setValue] = useState("");
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -19,6 +23,8 @@ export function Client360SearchInput() {
       router.push(`/client-360?q=${encodeURIComponent(trimmed)}`);
     }
   };
+
+  if (!canViewClient360) return null;
 
   return (
     <form onSubmit={handleSubmit} className="flex items-center gap-1">

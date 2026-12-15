@@ -1,6 +1,7 @@
-﻿"use server";
+"use server";
 
 import { getSessionIdentity } from "@/lib/rbac/resolve";
+import { assertClient360Edit } from "@/lib/rbac/guards";
 import { getUserOrganizationId } from "@/lib/organization";
 import { approveUnmatchedClient, type ApproveClientInput, type ApproveClientResult } from "@/features/client-360/approve-client";
 
@@ -10,7 +11,8 @@ export async function approveUnmatchedClientAction(
   try {
     const identity = await getSessionIdentity();
     if (!identity) return { ok: false, error: "Not authenticated", status: 401 };
-    if (identity.role !== "admin") return { ok: false, error: "Admin access required", status: 403 };
+    const guard = await assertClient360Edit("client360:approveUnmatchedClientAction");
+    if (!guard.ok) return { ok: false, error: guard.reason, status: 403 };
 
     const orgId = input.organizationId || identity.organizationId || (await getUserOrganizationId());
     if (!orgId) return { ok: false, error: "Unable to determine organization", status: 400 };

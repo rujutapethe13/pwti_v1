@@ -1,11 +1,14 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { assertClient360View } from "@/lib/rbac/guards";
 
 import { getUserOrganizationId } from "@/lib/organization";
 import { fetchClient360DailyActivity } from "@/features/client-360/daily-activity-service";
 import type { Client360DailyActivity } from "@/features/client-360/types";
 
 export async function GET(request: NextRequest) {
+  const guard = await assertClient360View("/api/client-360/daily-activity");
+  if (!guard.ok) return NextResponse.json({ success: false, error: guard.reason, details: null }, { status: guard.status });
   try {
     const searchParams = request.nextUrl.searchParams;
     const selectedDate = searchParams.get("selectedDate");

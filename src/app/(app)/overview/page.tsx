@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -42,9 +43,11 @@ import {
   type TimeRangeId,
 } from "@/features/overview/time-range";
 import { useWorkspace } from "@/lib/workspace-context";
+import { useWorkspaceScope } from "@/features/workspaces/use-workspace-scope";
 import { useUser, useCurrentUser } from "@/lib/user-context";
 import { BoardSelector, type OverviewBoard } from "@/features/overview/board-selector";
 import { Skeleton } from "@/components/shared/skeleton";
+import { WorkspaceScopeSelect } from "@/components/shared/workspace-scope-select";
 
 const ENABLE_OVERVIEW_DRILLDOWN = true;
   /** Auto-refresh the whole overview every few minutes so new jobs appear without a manual refresh. */
@@ -195,6 +198,15 @@ function ErrorState({ message, onRetry }: { message: string; onRetry: () => void
 
 function OverviewPage() {
   const { activeWorkspace } = useWorkspace();
+  const {
+    scopeId,
+    workspaces,
+    loading: workspacesLoading,
+    initialized: scopeInitialized,
+    invalidScope,
+    scopeQuery: workspaceQuery,
+    setWorkspaceScope,
+  } = useWorkspaceScope();
   const boards = useMemo<OverviewBoard[]>(
     () => (activeWorkspace?.content ?? [])
       .filter((item) => item.type === "board" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(item.id))
@@ -263,6 +275,8 @@ function OverviewPage() {
   }, [mounted, timeZone]);
 
   const workspaceName = activeWorkspace?.name;
+  const canShowLocalBoardFilter =
+    scopeId !== "all" && scopeId === activeWorkspace?.id;
 
   // The display name: real profile/auth name first, then the cached first name
   // from an earlier visit. Never a dummy — null renders nothing.
@@ -293,13 +307,15 @@ function OverviewPage() {
     setError(null);
     try {
       const refreshParam = forceRefresh ? "&refresh=1" : "";
-      const boardQuery = selectedBoardIds.length ? `&boards=${selectedBoardIds.join(",")}` : "&boards=";
-      const drilldownBoardQuery = selectedBoardIds.length
+      const boardQuery = scopeId !== "all" && selectedBoardIds.length
+        ? `&boards=${selectedBoardIds.join(",")}`
+        : "&boards=";
+      const drilldownBoardQuery = scopeId !== "all" && selectedBoardIds.length
         ? `&boards=${selectedBoardIds.join(",")}`
         : "&boards=";
       const [res, drilldownRes] = await Promise.all([
-        fetch(`/api/overview?${rangeQuery}&range=${rangeId}${boardQuery}${refreshParam}`, { cache: "no-store" }),
-        fetch(`/api/overview/drilldown?${rangeQuery}&range=${rangeId}${drilldownBoardQuery}${refreshParam}`, {
+        fetch(`/api/overview?${rangeQuery}&range=${rangeId}&${workspaceQuery}${boardQuery}${refreshParam}`, { cache: "no-store" }),
+        fetch(`/api/overview/drilldown?${rangeQuery}&range=${rangeId}&${workspaceQuery}${drilldownBoardQuery}${refreshParam}`, {
           cache: "no-store",
         }),
       ]);
@@ -330,7 +346,7 @@ function OverviewPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [rangeQuery, rangeId, selectedBoardIds, forceRefresh]);
+  }, [rangeQuery, rangeId, selectedBoardIds, forceRefresh, scopeId, workspaceQuery]);
 
   useEffect(() => {
     loadData();
@@ -396,6 +412,13 @@ function OverviewPage() {
           ? "upcoming"
           : null;
 
+  useEffect(() => {
+    setSelectedBoardIds([]);
+    setActiveTarget(null);
+    setSelectedDateFilter(null);
+    setSelectedWorkloadBoard(null);
+  }, [scopeId]);
+
   return (
     <div className="mx-auto max-w-[1440px] space-y-8 px-6 py-10 sm:px-8 lg:px-12">
       {/* ── Greeting Block ─────────────────────── */}
@@ -428,6 +451,17 @@ function OverviewPage() {
           </p>
         </div>
         <div className="flex shrink-0 flex-col items-stretch gap-3 sm:items-end">
+          <WorkspaceScopeSelect
+            value={scopeId}
+            workspaces={workspaces}
+            loading={workspacesLoading || !scopeInitialized}
+            onChange={(workspaceId) => setWorkspaceScope(workspaceId)}
+          />
+          {invalidScope ? (
+            <p role="status" className="text-xs text-muted-foreground">
+              That workspace is unavailable. Showing all accessible workspaces.
+            </p>
+          ) : null}
           <TimeRangeSelector
             value={rangeId}
             onChange={setRangeId}
@@ -466,6 +500,7 @@ function OverviewPage() {
       {/* ── Stat cards (own loading / empty / error states) ── */}
       <StatCardsSection
         rangeId={rangeId}
+        workspaceQuery={workspaceQuery}
         customRange={effectiveCustomRange}
         activeCardId={
           activeTarget &&
@@ -501,6 +536,7 @@ function OverviewPage() {
       {/* ── Volume trend (own loading / empty / error states) ── */}
       <VolumeTrendSection
         rangeId={rangeId}
+        workspaceQuery={workspaceQuery}
         customRange={effectiveCustomRange}
         selectedBucketDate={selectedDateFilter}
         onSelectBucketDate={
@@ -512,9 +548,10 @@ function OverviewPage() {
       {/* ── Volume breakdown by job type (own states) ── */}
       <VolumeBreakdownSection
         rangeId={rangeId}
+        workspaceQuery={workspaceQuery}
         customRange={effectiveCustomRange}
-        boards={boards}
-        selectedBoardIds={selectedBoardIds}
+        boards={canShowLocalBoardFilter ? boards : []}
+        selectedBoardIds={canShowLocalBoardFilter ? selectedBoardIds : undefined}
         onBoardChange={updateBoards}
         drilldownItems={drilldownData?.periodItems}
         boardCount={drilldownData?.resolvedSummary.boardsTouched}
@@ -523,6 +560,7 @@ function OverviewPage() {
 
       {/* ── Today's jobs / Overdue / Upcoming ────────────────────────── */}
       <DailyListsSection
+        workspaceQuery={workspaceQuery}
         activePanelId={activeDailyPanelId}
         onSelectPanel={
           ENABLE_OVERVIEW_DRILLDOWN ? handleSelectDailyListPanel : undefined
@@ -675,4 +713,10 @@ function OverviewPage() {
   );
 }
 
-export default OverviewPage;
+export default function OverviewPageWithWorkspaceScope() {
+  return (
+    <Suspense fallback={null}>
+      <OverviewPage />
+    </Suspense>
+  );
+}

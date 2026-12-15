@@ -155,15 +155,19 @@ function toItem(job: LiveJobRow, todayIST: string, user: { id: string | null; em
 
 export async function fetchOverviewDrilldown(
   _supabase: SupabaseClient,
-  options: { organizationId: string; range: ResolvedTimeRange; boardIds?: string[] | null },
+  options: { organizationId: string; range: ResolvedTimeRange; workspaceIds?: string[] | null; boardIds?: string[] | null },
 ): Promise<OverviewDrilldownPayload> {
-  const { organizationId, range, boardIds = null } = options;
+  const { organizationId, range, workspaceIds = null, boardIds = null } = options;
   const [scope, user] = await Promise.all([getLiveJobScope(organizationId), getCurrentUserHints()]);
-  const bounds = await fetchDataBounds(_supabase, organizationId, null);
+  const allowedWorkspaces = workspaceIds === null ? null : new Set(workspaceIds);
+  const bounds = await fetchDataBounds(_supabase, organizationId, workspaceIds);
   const window = narrowAllTimeRange(range, bounds);
   const todayIST = scope.todayIST;
 
   let jobs = scope.jobs;
+  if (allowedWorkspaces) {
+    jobs = jobs.filter((job) => job.workspace_id && allowedWorkspaces.has(job.workspace_id));
+  }
   if (boardIds && boardIds.length > 0) {
     const allowed = new Set(boardIds);
     jobs = jobs.filter((j) => allowed.has(j.board_id));
@@ -175,6 +179,7 @@ export async function fetchOverviewDrilldown(
   // Turnaround, and the jobs table reading the same upload date.
   const unmappedBoards = new Set(scope.boardsWithoutUploadDate.map((b) => b.board_id));
   const mappedJobs = jobs.filter((j) => !unmappedBoards.has(j.board_id));
+  const allowedBoardIds = new Set(jobs.map((job) => job.board_id));
 
   const allItems = jobs.map((j) => toItem(j, todayIST, user));
   const periodJobs = jobs.filter((j) => isJobReceivedInRange(j, window.from, window.to));
@@ -253,13 +258,13 @@ export async function fetchOverviewDrilldown(
     todayItems,
     overdueItems,
     upcomingItems,
-    boardsWithoutDueDate: scope.boardsWithoutDueDate,
-    boardsWithCompletionDate: scope.boardsWithUploadDate,
-    boardsWithoutUploadDate: scope.boardsWithoutUploadDate,
-    boardsWithoutUploadMapping: scope.boardsWithoutUploadMapping,
-    missingReceivedDate: scope.missingReceivedDate,
-    unmatchedClients: scope.unmatchedClients as any,
-    aliasConflicts: scope.aliasConflicts as any,
+    boardsWithoutDueDate: scope.boardsWithoutDueDate.filter((board) => allowedBoardIds.has(board.board_id)),
+    boardsWithCompletionDate: scope.boardsWithUploadDate.filter((board) => allowedBoardIds.has(board.board_id)),
+    boardsWithoutUploadDate: scope.boardsWithoutUploadDate.filter((board) => allowedBoardIds.has(board.board_id)),
+    boardsWithoutUploadMapping: scope.boardsWithoutUploadMapping.filter((board) => allowedBoardIds.has(board.board_id)),
+    missingReceivedDate: scope.missingReceivedDate.filter((row) => allowedBoardIds.has(row.board_id)),
+    unmatchedClients: allowedWorkspaces ? [] : scope.unmatchedClients as any,
+    aliasConflicts: allowedWorkspaces ? [] : scope.aliasConflicts as any,
     resolvedSummary: {
       jobsReceived: totalPeriodJobs,
       jobsCompleted,

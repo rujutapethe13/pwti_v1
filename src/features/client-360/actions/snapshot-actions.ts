@@ -1,9 +1,12 @@
 "use server";
 
 import { createServiceClient } from "@/lib/supabase/server";
+import { assertClient360Edit } from "@/lib/rbac/guards";
 
 export async function refreshClient360Snapshot(): Promise<{ success: boolean; error?: string }> {
   try {
+    const guard = await assertClient360Edit("client360:refreshClient360Snapshot");
+    if (!guard.ok) return { success: false, error: guard.reason };
     const supabase = await createServiceClient();
 
     const { data: state } = await supabase

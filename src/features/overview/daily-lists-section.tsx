@@ -109,6 +109,7 @@ function ListItem({ item }: { item: DailyListItem }) {
 
 interface DailyListPanelProps {
   panelId: DailyListPanelId;
+  workspaceQuery: string;
   isActive?: boolean;
   onSelectPanel?: (panelId: DailyListPanelId) => void;
   boardsWithoutDueDateList?: Array<{ board_id: string; board_name: string }>;
@@ -121,6 +122,7 @@ interface DailyListPanelProps {
  */
 function DailyListPanel({
   panelId,
+  workspaceQuery,
   isActive = false,
   onSelectPanel,
   boardsWithoutDueDateList,
@@ -138,7 +140,7 @@ function DailyListPanel({
     setIsLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/overview/daily-lists?panel=${panelId}`, {
+      const res = await fetch(`/api/overview/daily-lists?panel=${panelId}&${workspaceQuery}`, {
         cache: "no-store",
       });
       if (!res.ok) {
@@ -152,7 +154,7 @@ function DailyListPanel({
     } finally {
       setIsLoading(false);
     }
-  }, [panelId, meta.title]);
+  }, [panelId, meta.title, workspaceQuery]);
 
   useEffect(() => {
     void load();
@@ -290,6 +292,7 @@ function DailyListPanel({
 }
 
 interface DailyListsSectionProps {
+  workspaceQuery?: string;
   activePanelId?: DailyListPanelId | null;
   onSelectPanel?: (panelId: DailyListPanelId) => void;
   boardsWithoutDueDateList?: Array<{ board_id: string; board_name: string }>;
@@ -302,6 +305,7 @@ interface DailyListsSectionProps {
  * selector: changing the range does not re-query or re-scope these lists.
  */
 export function DailyListsSection({
+  workspaceQuery = "workspace=all",
   activePanelId = null,
   onSelectPanel,
   boardsWithoutDueDateList,
@@ -312,6 +316,7 @@ export function DailyListsSection({
         <DailyListPanel
           key={panelId}
           panelId={panelId}
+          workspaceQuery={workspaceQuery}
           isActive={activePanelId === panelId}
           onSelectPanel={onSelectPanel}
           boardsWithoutDueDateList={boardsWithoutDueDateList}

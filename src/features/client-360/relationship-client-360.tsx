@@ -115,6 +115,7 @@ import { calculateDueDate } from "@/features/automations/payment-overdue-service
 import { Client360AnalyticsDashboard } from "./client-360-analytics-dashboard";
 
 export interface RelationshipClient360Props {
+  canEdit?: boolean;
   initialClientId?: string;
   onSwitchToStudioOrders?: () => void;
 }
@@ -154,6 +155,7 @@ const EMPTY_CLIENT_PROFILE: Client360Profile = {
 };
 
 export function RelationshipClient360({
+  canEdit: serverCanEdit = true,
   initialClientId = "",
   onSwitchToStudioOrders,
 }: RelationshipClient360Props) {
@@ -180,6 +182,7 @@ export function RelationshipClient360({
   const [aliasError, setAliasError] = React.useState<string | null>(null);
 
   const handleAddAlias = async () => {
+    if (!canEdit) { toast.error("You need edit permission."); return; }
     const text = aliasInput.trim();
     if (!text || !selectedClientId) return;
     setAliasLoading(true);
@@ -203,6 +206,7 @@ export function RelationshipClient360({
   };
 
   const handleRemoveAlias = async (aliasText: string) => {
+    if (!canEdit) { toast.error("You need edit permission."); return; }
     if (!selectedClientId) return;
     setAliasLoading(true);
     try {
@@ -307,7 +311,7 @@ export function RelationshipClient360({
 
   // Role permissions
   const [currentRole, setCurrentRole] = React.useState<UserViewRole>("Admin");
-  const canEdit = currentRole !== "Viewer";
+  const canEdit = serverCanEdit && currentRole !== "Viewer";
   const canViewFinance = clientData.canViewBilling === true;
   const canViewConfidentialNotes = currentRole === "Admin" || currentRole === "Sales";
 
@@ -484,6 +488,7 @@ export function RelationshipClient360({
     newTerms: "Immediate" | "15 days" | "30 days" | "45 days" | "Custom" | "Not added",
     customDays?: number
   ) => {
+    if (!canEdit) { toast.error("You need edit permission."); return; }
     const termDays =
       newTerms === "Not added"
         ? null
@@ -556,6 +561,7 @@ export function RelationshipClient360({
 
   // Mark invoice as Paid
   const handleMarkInvoicePaid = (invId: string) => {
+    if (!canEdit) { toast.error("You need edit permission."); return; }
     setClientData((prev) => {
       const targetInv = prev.billing.invoices.find((i) => i.id === invId);
       const updatedInvoices = prev.billing.invoices.map((inv) =>
@@ -710,6 +716,7 @@ export function RelationshipClient360({
   };
 
   const handleLogCall = async (e: React.FormEvent) => {
+    if (!canEdit) { toast.error("You need edit permission."); return; }
     e.preventDefault();
     const newActivity: TimelineActivity = {
       id: `act-${Date.now()}`,
@@ -745,6 +752,7 @@ export function RelationshipClient360({
   };
 
   const handleAddTask = (e: React.FormEvent) => {
+    if (!canEdit) { toast.error("You need edit permission."); return; }
     e.preventDefault();
     if (!taskForm.title.trim()) {
       toast.error("Please enter a task title.");
@@ -771,6 +779,7 @@ export function RelationshipClient360({
   };
 
   const handleAddNote = async (e: React.FormEvent) => {
+    if (!canEdit) { toast.error("You need edit permission."); return; }
     e.preventDefault();
     if (!noteForm.content.trim()) {
       toast.error("Please enter note content.");
@@ -998,8 +1007,8 @@ className={cn(
 
         {/* Right side controls: Role preview & live sync */}
         <div className="flex items-center gap-3">
-          {/* Role Preview Selector */}
-          <div className="flex items-center gap-1.5 rounded-lg border border-border/80 bg-muted/30 px-2 py-1">
+          {/* Role Preview Selector — real admins/editors only; preview-only, server ignores it */}
+          {canEdit && (<div className="flex items-center gap-1.5 rounded-lg border border-border/80 bg-muted/30 px-2 py-1">
             <Shield className="size-3.5 text-muted-foreground" />
             <span className="text-[11px] text-muted-foreground">View as:</span>
             <DropdownMenu open={roleDropdownOpen} onOpenChange={setRoleDropdownOpen}>
@@ -1028,7 +1037,7 @@ className={cn(
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-          </div>
+          </div>)}
 
           {/* Live Sync Indicator */}
           <div className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
@@ -1728,7 +1737,7 @@ className={cn(
                           <p className="text-xs text-muted-foreground">Payment Terms</p>
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                              <Button
+                              <Button disabled={!canEdit} title={!canEdit ? "You need edit permission." : undefined}
                                 variant="ghost"
                                 size="sm"
                                 className="h-6 px-1.5 text-[11px] text-primary gap-1"
@@ -2319,7 +2328,7 @@ className={cn(
                   {(clientData as ClientProfileExt).aliases?.map((alias: string, idx: number) => (
                     <Badge key={alias} variant="outline" className="text-[10px] flex items-center gap-1">
                       {alias}
-                      <X className="size-2.5 cursor-pointer hover:text-destructive" onClick={() => handleRemoveAlias(alias)} />
+                      {canEdit && <X className="size-2.5 cursor-pointer hover:text-destructive" onClick={() => handleRemoveAlias(alias)} />}
                     </Badge>
                   )) || []}
                   {(!(clientData as ClientProfileExt).aliases || (clientData as ClientProfileExt).aliases!.length === 0) && (
@@ -2331,6 +2340,8 @@ className={cn(
                     value={aliasInput}
                     onChange={(e) => setAliasInput(e.target.value)}
                     placeholder="Add alias..."
+                    disabled={!canEdit}
+                    title={!canEdit ? "You need edit permission." : undefined}
                     className="flex-1 h-7 text-xs"
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
@@ -2339,7 +2350,8 @@ className={cn(
                       }
                     }}
                   />
-                  <Button size="sm" className="h-7 text-xs" onClick={handleAddAlias} disabled={!aliasInput.trim() || !selectedClientId || aliasLoading}>
+                  <Button size="sm" className="h-7 text-xs" onClick={handleAddAlias} disabled={!canEdit || !aliasInput.trim() || !selectedClientId || aliasLoading}
+                  title={!canEdit ? "You need edit permission." : undefined}>
                     {aliasLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
                   </Button>
                 </div>

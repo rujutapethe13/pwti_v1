@@ -110,6 +110,7 @@ function classifyMatchForClient(
 const PAGE_SIZE = 50;
 
 interface Client360ViewProps {
+  canEdit?: boolean;
   initialData?: {
     workspaces: Array<{ id: string; name: string }>;
     boards: Array<{ id: string; name: string; slug: string; workspaceId: string }>;

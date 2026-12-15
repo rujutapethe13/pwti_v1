@@ -71,6 +71,7 @@ function BreakdownTooltip({ active, payload }: SliceTooltipEntry) {
 
 interface VolumeBreakdownSectionProps {
   rangeId: TimeRangeId;
+  workspaceQuery?: string;
   /** Bounds for a "Custom range" selection. */
   customRange?: CustomRange | null;
   className?: string;
@@ -89,6 +90,7 @@ interface VolumeBreakdownSectionProps {
  */
 export function VolumeBreakdownSection({
   rangeId,
+  workspaceQuery = "workspace=all",
   customRange,
   className,
   height = 240,
@@ -117,7 +119,7 @@ export function VolumeBreakdownSection({
     setError(null);
     try {
       const boardQuery = selectedBoardIds.length ? `&boards=${selectedBoardIds.join(",")}` : "&boards=";
-      const res = await fetch(`/api/overview/breakdown?${rangeQuery}&range=${rangeId}${boardQuery}`, {
+      const res = await fetch(`/api/overview/breakdown?${rangeQuery}&range=${rangeId}&${workspaceQuery}${boardQuery}`, {
         cache: "no-store",
       });
       if (!res.ok) {
@@ -131,7 +133,7 @@ export function VolumeBreakdownSection({
     } finally {
       setIsLoading(false);
     }
-  }, [rangeQuery, rangeId, selectedBoardIds]);
+  }, [rangeQuery, rangeId, selectedBoardIds, workspaceQuery]);
 
   const refresh = useCallback(async () => {
     if (onRefresh) {

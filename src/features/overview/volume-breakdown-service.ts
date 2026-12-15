@@ -14,22 +14,27 @@ import {
 export interface VolumeBreakdownOptions {
   organizationId: string;
   range: ResolvedTimeRange;
+  workspaceIds?: string[] | null;
   boardIds?: string[] | null;
 }
 
 export async function fetchVolumeBreakdown(
   _supabase: SupabaseClient,
-  { organizationId, range, boardIds = null }: VolumeBreakdownOptions,
+  { organizationId, range, workspaceIds = null, boardIds = null }: VolumeBreakdownOptions,
 ): Promise<BreakdownPayload & { generatedAt: string; todayIST: string }> {
   const scope = await getLiveJobScope(organizationId);
   let jobs = scope.jobs;
+  const allowedWorkspaces = workspaceIds === null ? null : new Set(workspaceIds);
+  if (allowedWorkspaces) {
+    jobs = jobs.filter((job) => job.workspace_id && allowedWorkspaces.has(job.workspace_id));
+  }
   if (boardIds && boardIds.length > 0) {
     const allowed = new Set(boardIds);
     jobs = jobs.filter((j) => allowed.has(j.board_id));
   }
 
   const window = range.id === "all"
-    ? narrowAllTimeRange(range, await fetchDataBounds(_supabase, organizationId, null))
+    ? narrowAllTimeRange(range, await fetchDataBounds(_supabase, organizationId, workspaceIds))
     : range;
 
   const received = jobs.filter((j) => isJobReceivedInRange(j, window.from, window.to));

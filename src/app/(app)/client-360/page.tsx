@@ -1,81 +1,28 @@
-"use client";
+import { getSessionIdentity } from "@/lib/rbac/resolve";
+import { getClient360Permissions } from "@/lib/rbac/permissions";
+import { logClient360Denied } from "@/lib/rbac/guards";
+import { Client360PageClient } from "./client-360-page-client";
 
-import { Suspense, useCallback } from "react";
-import { useSharedData } from "@/lib/use-shared-data";
-import { Client360Container } from "@/features/client-360/client-360-container";
-import { Button } from "@/components/ui/button";
-import { RefreshCw } from "lucide-react";
+export const dynamic = "force-dynamic";
 
-interface Client360InitialData {
-  workspaces: Array<{ id: string; name: string }>;
-  boards: Array<{ id: string; name: string; slug: string; workspaceId: string }>;
-  clientColumns: Array<{
-    boardId: string;
-    boardName: string;
-    columnId: string;
-    columnLabel: string;
-    clientType?: string;
-  }>;
-}
-
-async function fetchClient360InitialData(force = false): Promise<Client360InitialData | null> {
-  const res = await fetch(`/api/client-360${force ? "?refresh=1" : ""}`, { cache: "no-store" });
-  if (!res.ok) throw new Error("Failed to load client-360 initial data");
-  const json = await res.json();
-  return json.data ?? null;
-}
-
-function Client360ViewSkeleton() {
-  return (
-    <div className="mx-auto max-w-[1400px] space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-      <div className="space-y-1">
-        <div className="h-8 w-48 bg-muted animate-pulse rounded" />
-        <div className="h-4 w-64 bg-muted animate-pulse rounded" />
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        {[...Array(4)].map((_, i) => (
-          <div key={i} className="h-10 w-32 bg-muted animate-pulse rounded" />
-        ))}
-      </div>
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
-        {[...Array(7)].map((_, i) => (
-          <div key={i} className="h-20 bg-muted animate-pulse rounded-xl border" />
-        ))}
-      </div>
-      <div className="h-60 bg-muted animate-pulse rounded-xl border" />
-    </div>
-  );
-}
-
-export default function ClientsPage() {
-  const { data: initialData, loading, refreshing, error, refresh } = useSharedData<Client360InitialData | null>(
-    "client-360-initial",
-    () => fetchClient360InitialData(),
-    { ttlMs: 3 * 60 * 1000 },
-  );
-
-  if (error) {
+/**
+ * Server-side gate: no Client 360 data is fetched/rendered for users without
+ * client360:view. Permission is resolved from the session on every request,
+ * so revocation applies on the next request/API call.
+ */
+export default async function Client360Page() {
+  const identity = await getSessionIdentity();
+  const perms = getClient360Permissions(identity);
+  if (!identity || !perms.canView) {
+    void logClient360Denied(identity, "/client-360", "client360:view");
     return (
-      <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 text-destructive text-sm">
-        {error}
-        <Button onClick={refresh} disabled={refreshing} variant="outline" size="sm" className="mt-2">
-          <RefreshCw className="mr-1 size-3.5" /> Synced just now
-        </Button>
+      <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8" data-testid="client360-no-access">
+        <h1 className="text-lg font-semibold">Client 360</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          You don&apos;t have access to Client 360. Ask an admin for access.
+        </p>
       </div>
     );
   }
-
-  return (
-    <div className="w-full">
-      <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 flex items-center justify-between">
-        <Button onClick={refresh} disabled={refreshing} size="sm" className="text-xs">
-          <RefreshCw className={`mr-1 size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-          Synced just now
-        </Button>
-      </div>
-      <Suspense fallback={<Client360ViewSkeleton />}>
-        <Client360Container initialData={initialData ?? undefined} />
-      </Suspense>
-    </div>
-  );
+  return <Client360PageClient canEdit={perms.canEdit} />;
 }

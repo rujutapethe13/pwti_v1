@@ -21,13 +21,15 @@ export const EMPTY_DATA_BOUNDS: DataBounds = { earliest: null, latest: null };
 export async function fetchDataBounds(
   _supabase: SupabaseClient,
   organizationId: string,
-  _workspaceIds: string[] | null,
+  workspaceIds: string[] | null,
 ): Promise<DataBounds> {
   try {
     const scope = await getLiveJobScope(organizationId);
+    const allowedWorkspaces = workspaceIds === null ? null : new Set(workspaceIds);
     let earliest: string | null = null;
     let latest: string | null = null;
     for (const job of scope.jobs) {
+      if (allowedWorkspaces && (!job.workspace_id || !allowedWorkspaces.has(job.workspace_id))) continue;
       if (!job.received_date) continue;
       if (earliest == null || job.received_date < earliest) earliest = job.received_date;
       if (latest == null || job.received_date > latest) latest = job.received_date;

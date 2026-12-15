@@ -28,12 +28,13 @@ export interface FetchDailyListPanelOptions {
   organizationId: string;
   panel: DailyListPanelId;
   now?: Date;
+  workspaceIds?: string[] | null;
   boardIds?: string[] | null;
 }
 
 export async function fetchDailyListPanel(
   _supabase: SupabaseClient,
-  { organizationId, panel, boardIds = null }: FetchDailyListPanelOptions,
+  { organizationId, panel, workspaceIds = null, boardIds = null }: FetchDailyListPanelOptions,
 ): Promise<DailyListPanelPayload & { generatedAt: string; todayIST: string; boardsWithoutDueDateList: Array<{ board_id: string; board_name: string }> }> {
   const scope = await getLiveJobScope(organizationId);
   const today = scope.todayIST;
@@ -42,6 +43,10 @@ export async function fetchDailyListPanel(
   const meta = getDailyListPanelMeta(panel);
 
   let jobs = scope.jobs;
+  const allowedWorkspaces = workspaceIds === null ? null : new Set(workspaceIds);
+  if (allowedWorkspaces) {
+    jobs = jobs.filter((job) => job.workspace_id && allowedWorkspaces.has(job.workspace_id));
+  }
   if (boardIds && boardIds.length > 0) {
     const allowed = new Set(boardIds);
     jobs = jobs.filter((j) => allowed.has(j.board_id));
@@ -62,6 +67,7 @@ export async function fetchDailyListPanel(
 
   const truncated = filtered.length > PANEL_LIMIT;
   filtered = filtered.slice(0, PANEL_LIMIT);
+  const allowedBoardIds = new Set(jobs.map((job) => job.board_id));
 
   const items: DailyListItem[] = filtered.map((j) => {
     const matched: ("job_date" | "due_date")[] = [];
@@ -96,9 +102,9 @@ export async function fetchDailyListPanel(
     horizonDate: panel === "upcoming" ? horizonDate : null,
     items: sortPanelItems(items, panel),
     truncated,
-    boardsWithoutDueDate: scope.boardsWithoutDueDate.length,
+    boardsWithoutDueDate: scope.boardsWithoutDueDate.filter((board) => allowedBoardIds.has(board.board_id)).length,
     generatedAt: scope.generatedAt,
     todayIST: scope.todayIST,
-    boardsWithoutDueDateList: scope.boardsWithoutDueDate,
+    boardsWithoutDueDateList: scope.boardsWithoutDueDate.filter((board) => allowedBoardIds.has(board.board_id)),
   };
 }

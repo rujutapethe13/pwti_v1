@@ -7,6 +7,7 @@ import { searchClient360 } from "./search-service";
 import { createServiceClient } from "@/lib/supabase/server";
 import { getUserOrganizationId } from "@/lib/organization";
 import { getSessionIdentity } from "@/lib/rbac/resolve";
+import { assertClient360Edit, assertClient360View, logClient360Edit } from "@/lib/rbac/guards";
 import { eventBus } from "@/features/boards/engine/events";
 import type { DomainEventPayload } from "@/features/boards/engine/events";
 import type { PermissionScope } from "@/features/boards/engine/types";
@@ -34,6 +35,8 @@ export async function getClientAnalyticsAction(input: {
   dateRange?: ClientAnalyticsDateRange | null;
 }): Promise<{ data: ClientAnalytics | null; error: string | null }> {
   try {
+    const guard = await assertClient360View("client360:getClientAnalyticsAction");
+    if (!guard.ok) return { data: null, error: guard.reason };
     const organizationId = await getUserOrganizationId();
     if (!organizationId) return { data: null, error: "Organization not found" };
     const { getClientAnalytics } = await import("./client-analytics-service");
@@ -53,6 +56,8 @@ export async function searchClient360Action(
   } = {},
 ): Promise<{ data: Client360SearchResult | null; error: string | null; status: number }> {
   try {
+    const guard = await assertClient360View("client360:searchClient360Action");
+    if (!guard.ok) return { data: null, error: guard.reason, status: guard.status } as never;
     const trimmed = query.trim();
     if (trimmed.length === 0) {
       return { data: null, error: "Query is required", status: 400 };
@@ -76,6 +81,8 @@ export async function getClient360InitialDataAction(): Promise<{
   status: number;
 }> {
   try {
+    const guard = await assertClient360View("client360:getClient360InitialDataAction");
+    if (!guard.ok) return { data: null, error: guard.reason, status: guard.status } as never;
     const { getClient360InitialData } = await import("./search-service");
     const data = await getClient360InitialData();
     return { data, error: null, status: 200 };
@@ -94,6 +101,8 @@ export async function fetchAllClient360DataAction(
   } = {},
 ): Promise<{ data: Client360SearchResult | null; error: string | null; status: number }> {
   try {
+    const guard = await assertClient360View("client360:fetchAllClient360DataAction");
+    if (!guard.ok) return { data: null, error: guard.reason, status: guard.status } as never;
     const { fetchAllClient360Data } = await import("./search-service");
     const result = await fetchAllClient360Data(options);
     return { data: result, error: null, status: 200 };
@@ -110,6 +119,8 @@ export async function createClient360ItemAction(input: {
   groupId?: string | null;
 }): Promise<{ data: { recordId: string; boardId: string } | null; error: string | null; status: number }> {
   try {
+    const guard = await assertClient360Edit("client360:createClient360ItemAction");
+    if (!guard.ok) return { data: null, error: guard.reason, status: guard.status } as never;
     const title = input.title.trim();
     const clientName = input.clientName.trim();
     if (!input.boardId || !title || !clientName) {
@@ -240,6 +251,8 @@ export async function fetchClient360PendingWorkAction(options: {
   page_size?: number;
 } = {}): Promise<{ data: Client360PendingWorkResult | null; error: string | null; status: number }> {
   try {
+    const guard = await assertClient360View("client360:fetchClient360PendingWorkAction");
+    if (!guard.ok) return { data: null, error: guard.reason, status: guard.status } as never;
     const params = new URLSearchParams();
     if (options.date_field && options.date_field !== "any") {
       params.set("date_field", options.date_field);
@@ -285,6 +298,8 @@ export async function getClient360ResolvedClientsAction(): Promise<{
   status: number;
 }> {
   try {
+    const guard = await assertClient360View("client360:getClient360ResolvedClientsAction");
+    if (!guard.ok) return { data: null, error: guard.reason, status: guard.status } as never;
     const organizationId = await getUserOrganizationId();
     if (!organizationId) {
       return { data: null, error: "Unable to determine organization", status: 401 };
@@ -346,6 +361,8 @@ export async function addClient360AliasAction(input: {
   aliasText: string;
 }): Promise<{ data: { id: string } | null; error: string | null; status: number }> {
   try {
+    const guard = await assertClient360Edit("client360:addClient360AliasAction");
+    if (!guard.ok) return { data: null, error: guard.reason, status: guard.status } as never;
     const identity = await getSessionIdentity();
     const organizationId = identity?.organizationId || (await getUserOrganizationId());
     if (!identity || !organizationId) {
@@ -413,6 +430,7 @@ export async function addClient360AliasAction(input: {
       return { data: null, error: insertError.message, status: 500 };
     }
 
+    void logClient360Edit(guard.identity, "alias", null, aliasText, { clientId: input.clientId });
     return { data: newAlias, error: null, status: 200 };
   } catch (err) {
     console.error("Failed to add client alias:", err);
@@ -425,6 +443,8 @@ export async function removeClient360AliasAction(input: {
   aliasText: string;
 }): Promise<{ ok: boolean; error?: string; status: number }> {
   try {
+    const guard = await assertClient360Edit("client360:removeClient360AliasAction");
+    if (!guard.ok) return { ok: false, error: guard.reason, status: guard.status };
     const identity = await getSessionIdentity();
     const organizationId = identity?.organizationId || (await getUserOrganizationId());
     if (!identity || !organizationId) {
@@ -465,6 +485,7 @@ export async function removeClient360AliasAction(input: {
       return { ok: false, error: deleteError.message, status: 500 };
     }
 
+    void logClient360Edit(guard.identity, "alias", aliasText, null, { clientId: input.clientId });
     return { ok: true, status: 200 };
   } catch (err) {
     console.error("Failed to remove client alias:", err);
@@ -479,6 +500,8 @@ export async function getClient360RelationshipClientsAction(): Promise<{
   jobsWithoutClient: number;
 }> {
   try {
+    const guard = await assertClient360View("client360:getClient360RelationshipClientsAction");
+    if (!guard.ok) return { data: null, error: guard.reason, status: guard.status, jobsWithoutClient: 0 };
     const result = await getAllClientsFromBoards();
     if (!result.clients || result.clients.length === 0) {
       return { data: [], error: null, status: 200, jobsWithoutClient: result.jobsWithoutClient };
@@ -514,6 +537,8 @@ export async function logClient360ActivityAction(input: {
   details?: string;
 }): Promise<{ ok: boolean; error?: string }> {
   try {
+    const guard = await assertClient360Edit("client360:logClient360ActivityAction");
+    if (!guard.ok) return { ok: false, error: guard.reason };
     const identity = await getSessionIdentity();
     const organizationId = identity?.organizationId || (await getUserOrganizationId());
     if (!identity || !organizationId) return { ok: false, error: "Not authenticated" };
@@ -555,6 +580,8 @@ export async function getClient360RelationshipProfileAction(
   clientId: string,
 ): Promise<{ data: (Client360Profile & { _liveMeta?: { generatedAt: string; unmatchedClients: any[]; aliasConflicts: any[]; boardsWithoutUploadDate: any[]; missingReceivedDateCount: number; boardsScanned: number; itemsFound: number; skippedCount: number; skippedReasons: string[] } }) | null; error: string | null; status: number }> {
   try {
+    const guard = await assertClient360View("client360:getClient360RelationshipProfileAction");
+    if (!guard.ok) return { data: null, error: guard.reason, status: guard.status } as never;
     const organizationId = await getUserOrganizationId();
     if (!organizationId || !clientId) return { data: null, error: "Unable to determine client", status: 400 };
     const supabase = await createServiceClient();

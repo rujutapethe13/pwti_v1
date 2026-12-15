@@ -1,6 +1,7 @@
-﻿"use server";
+"use server";
 
 import { getSessionIdentity } from "@/lib/rbac/resolve";
+import { hasClient360Permission, CLIENT360_EDIT } from "@/lib/rbac/permissions";
 import { getUserOrganizationId } from "@/lib/organization";
 import { createServiceClient } from "@/lib/supabase/server";
 import { getLiveJobScope } from "../live-job-scope";
@@ -14,7 +15,7 @@ async function requireAdmin(): Promise<
 > {
   const identity = await getSessionIdentity();
   if (!identity) return { ok: false, error: "Not authenticated" };
-  if (identity.role !== "admin") return { ok: false, error: "Admin access required" };
+  if (!hasClient360Permission(identity.role, identity.isSuperAdmin, CLIENT360_EDIT)) return { ok: false, error: "You need edit permission." };
   const organizationId = identity.organizationId || (await getUserOrganizationId());
   if (!organizationId) return { ok: false, error: "Unable to determine organization" };
   return { ok: true, organizationId };

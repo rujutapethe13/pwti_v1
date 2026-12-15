@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { assertClient360View } from "@/lib/rbac/guards";
 import { createServiceClient } from "@/lib/supabase/server";
 import { getUserOrganizationId } from "@/lib/organization";
 import { checkAndRefreshSnapshotIfNeeded } from "@/features/client-360/daily-activity-service";
@@ -28,6 +29,8 @@ function getBusinessTimezoneToday(): Date {
 }
 
 export async function GET(request: NextRequest) {
+  const guard = await assertClient360View("/api/client-360/snapshot");
+  if (!guard.ok) return NextResponse.json({ error: guard.reason, success: false }, { status: guard.status });
   const searchParams = request.nextUrl.searchParams;
   const startParam = searchParams.get("start");
   const endParam = searchParams.get("end");

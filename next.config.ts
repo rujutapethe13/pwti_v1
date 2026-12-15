@@ -1,10 +1,5 @@
 import type { NextConfig } from "next";
 
-// Allow font downloading and local requests when building behind proxies/Windows
-if (process.env.NODE_ENV !== "production" || !process.env.VERCEL) {
-  process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
-}
-
 const nextConfig: NextConfig = {
   eslint: {
     // Legacy and assorted pre-existing codebase warnings are checked in CI/test suites

@@ -3,6 +3,16 @@ import type { NextRequest } from "next/server";
 
 vi.mock("server-only", () => ({}));
 
+// Authorized session for route tests (Client 360 routes now guard on it).
+vi.mock("@/lib/rbac/resolve", () => ({
+  getSessionIdentity: vi.fn(async () => ({ userId: "test-admin", email: "a@test", emailVerified: true, isSuperAdmin: false, role: "admin", organizationId: "org-test" })),
+  canViewWorkspace: vi.fn(async () => false),
+  canEditWorkspace: vi.fn(async () => false),
+  canViewBoard: vi.fn(async () => false),
+  canEditBoard: vi.fn(async () => false),
+  canEditColumn: vi.fn(async () => false),
+}));
+
 vi.mock("next/headers", () => ({
   cookies: () => ({
     getAll: () => [],

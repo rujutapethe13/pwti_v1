@@ -10,6 +10,8 @@ import { Input } from "@/components/ui/input";
 import { searchClient360Action } from "@/features/client-360/actions";
 import type { Client360Match } from "@/features/client-360/types";
 import { cn } from "@/lib/utils";
+import { useUser } from "@/lib/user-context";
+import { hasClient360Permission, CLIENT360_VIEW } from "@/lib/rbac/permissions";
 
 /**
  * Client search: type a client name, get matching boards.
@@ -40,6 +42,8 @@ export function ClientSearch({
   autoFocus?: boolean;
 }) {
   const router = useRouter();
+  const { user, loading: userLoading } = useUser();
+  const canViewClient360 = !userLoading && hasClient360Permission(user?.appRole, false, CLIENT360_VIEW);
   const [query, setQuery] = React.useState("");
   const [results, setResults] = React.useState<Client360Match[]>([]);
   const [loading, setLoading] = React.useState(false);
@@ -139,6 +143,7 @@ export function ClientSearch({
         )
       : null;
 
+  if (!canViewClient360) return null;
   return (
     <form
       onSubmit={(event) => {

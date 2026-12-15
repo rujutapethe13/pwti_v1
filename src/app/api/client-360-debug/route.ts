@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
+import { assertClient360View } from "@/lib/rbac/guards";
 import { cookies } from "next/headers";
 import { searchClient360 } from "@/features/client-360/search-service";
 import { createClient } from "@/lib/supabase/server";
 
 export async function GET(request: Request) {
+  const guard = await assertClient360View("/api/client-360-debug");
+  if (!guard.ok) return NextResponse.json({ error: guard.reason, success: false }, { status: guard.status });
   const { searchParams } = new URL(request.url);
   const query = searchParams.get("q") || "B";
 

@@ -74,16 +74,20 @@ function computeCoverage(jobs: LiveJobRow[], from: string, to: string): RangeCov
 
 export async function fetchVolumeTrend(
   _supabase: SupabaseClient,
-  { organizationId, range, boardIds = null, today = new Date() }: VolumeTrendOptions,
+  { organizationId, range, workspaceIds = null, boardIds = null, today = new Date() }: VolumeTrendOptions,
 ): Promise<VolumeTrendPayload & { generatedAt: string; todayIST: string; boardsWithoutUploadMapping: Array<{ board_id: string; board_name: string }>; boardsWithoutUploadDate: Array<{ board_id: string; board_name: string }>; boardUploadColumns: Array<{ board_id: string; board_name: string; column_label: string; source: "mapping" | "label" }>; missingReceivedDateCount: number }> {
   const scope = await getLiveJobScope(organizationId);
   let jobs = scope.jobs;
+  const allowedWorkspaces = workspaceIds === null ? null : new Set(workspaceIds);
+  if (allowedWorkspaces) {
+    jobs = jobs.filter((job) => job.workspace_id && allowedWorkspaces.has(job.workspace_id));
+  }
   if (boardIds && boardIds.length > 0) {
     const allowed = new Set(boardIds);
     jobs = jobs.filter((j) => allowed.has(j.board_id));
   }
 
-  const bounds = await fetchDataBounds(_supabase, organizationId, null);
+  const bounds = await fetchDataBounds(_supabase, organizationId, workspaceIds);
   const window = range.id === "all" ? narrowAllTimeRange(range, bounds) : range;
   const granularity = pickVolumeGranularity(window.days);
 
@@ -103,7 +107,9 @@ export async function fetchVolumeTrend(
   const received = toZeroFilled(window.from, window.to, granularity, receivedCounts);
   const completed = toZeroFilled(window.from, window.to, granularity, completedCounts);
   const coverage = computeCoverage(jobs, window.from, window.to);
-  const completedDateAvailable = jobs.some((j) => j.upload_date != null) || scope.boardsWithUploadDate.length > 0;
+  const allowedBoardIds = new Set(jobs.map((job) => job.board_id));
+  const uploadDateBoards = scope.boardsWithUploadDate.filter((board) => allowedBoardIds.has(board.board_id));
+  const completedDateAvailable = jobs.some((j) => j.upload_date != null) || uploadDateBoards.length > 0;
 
   return {
     range: { id: window.id, label: window.label, from: window.from, to: window.to, days: window.days, granularity, today: toDateKeyIST(today) },
@@ -113,9 +119,9 @@ export async function fetchVolumeTrend(
     coverage,
     generatedAt: scope.generatedAt,
     todayIST: scope.todayIST,
-    boardsWithoutUploadMapping: scope.boardsWithoutUploadMapping,
-    boardsWithoutUploadDate: scope.boardsWithoutUploadDate,
-    boardUploadColumns: scope.boardsWithUploadDate,
-    missingReceivedDateCount: scope.missingReceivedDate.length,
+    boardsWithoutUploadMapping: scope.boardsWithoutUploadMapping.filter((board) => allowedBoardIds.has(board.board_id)),
+    boardsWithoutUploadDate: scope.boardsWithoutUploadDate.filter((board) => allowedBoardIds.has(board.board_id)),
+    boardUploadColumns: uploadDateBoards,
+    missingReceivedDateCount: scope.missingReceivedDate.filter((row) => allowedBoardIds.has(row.board_id)).length,
   };
 }

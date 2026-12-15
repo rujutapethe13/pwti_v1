@@ -1,6 +1,7 @@
 "use server";
 
 import { getSessionIdentity } from "@/lib/rbac/resolve";
+import { assertClient360Edit, logClient360Edit } from "@/lib/rbac/guards";
 import { getUserOrganizationId } from "@/lib/organization";
 import { setClientPaymentTerm } from "@/features/email-alerts/settings";
 import { createServiceClient } from "@/lib/supabase/server";
@@ -20,7 +21,8 @@ export async function setClientPaymentTermAction(input: {
   try {
     const identity = await getSessionIdentity();
     if (!identity) return { ok: false, error: "Not authenticated", status: 401 };
-    if (identity.role !== "admin") return { ok: false, error: "Admin access required", status: 403 };
+    const guard = await assertClient360Edit("client360:setClientPaymentTermAction");
+    if (!guard.ok) return { ok: false, error: guard.reason, status: 403 };
 
     const orgId = input.organizationId || identity.organizationId || (await getUserOrganizationId());
     if (!orgId) return { ok: false, error: "Unable to determine organization", status: 400 };
@@ -29,6 +31,7 @@ export async function setClientPaymentTermAction(input: {
       return { ok: false, error: "Organization mismatch", status: 403 };
     }
 
+    void logClient360Edit(identity, "paymentTermDays", null, input.paymentTermDays, { clientId: input.clientId });
     const result = await setClientPaymentTerm(orgId, input.clientId, input.paymentTermDays);
     if (result.ok) {
       const supabase = await createServiceClient();
@@ -39,6 +42,7 @@ export async function setClientPaymentTermAction(input: {
         payload: {
           client_id: input.clientId,
           payment_term_days: input.paymentTermDays,
+          _newValue: input.paymentTermDays,
         },
       });
       if (auditError) console.error("Failed to write payment-term audit log:", auditError.message);

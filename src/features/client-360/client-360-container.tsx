@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 interface Client360ContainerProps {
+  canEdit?: boolean;
   initialData?: {
     workspaces: Array<{ id: string; name: string }>;
     boards: Array<{ id: string; name: string; slug: string; workspaceId: string }>;
@@ -23,7 +24,7 @@ interface Client360ContainerProps {
   };
 }
 
-export function Client360Container({ initialData }: Client360ContainerProps) {
+export function Client360Container({ initialData, canEdit = false }: Client360ContainerProps) {
   const searchParams = useSearchParams();
   const qParam = searchParams.get("q");
   const viewParam = searchParams.get("view");
@@ -80,12 +81,13 @@ export function Client360Container({ initialData }: Client360ContainerProps) {
 
       {viewMode === "relationship" ? (
         <RelationshipClient360
+          canEdit={canEdit}
           initialClientId={requestedClient}
           onSwitchToStudioOrders={() => setViewMode("orders")}
         />
       ) : (
         <div className="mx-auto max-w-[1400px] px-4 sm:px-6 lg:px-8">
-          <Client360View initialData={initialData} initialQuery={qParam ?? undefined} />
+          <Client360View initialData={initialData} initialQuery={qParam ?? undefined} canEdit={canEdit} />
         </div>
       )}
     </div>

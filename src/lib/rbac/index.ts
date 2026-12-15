@@ -55,3 +55,18 @@ export {
 } from "./guards";
 
 export type { GuardDenied, GuardOk, GuardResult } from "./guards";
+export {
+  assertClient360,
+  assertClient360Edit,
+  assertClient360View,
+  getClient360Permissions,
+  logClient360Denied,
+  logClient360Edit,
+} from "./guards";
+export {
+  CLIENT360_EDIT,
+  CLIENT360_VIEW,
+  ROLE_CLIENT360_PERMISSIONS,
+  hasClient360Permission,
+} from "./permissions";
+export type { Client360Permission, Client360PermissionSet } from "./permissions";

@@ -157,6 +157,7 @@ function emptyTrendDescription(
 
 interface VolumeTrendSectionProps {
   rangeId: TimeRangeId;
+  workspaceQuery?: string;
   /** Bounds for a "Custom range" selection. */
   customRange?: CustomRange | null;
   className?: string;
@@ -191,6 +192,7 @@ interface VolumeTrendSectionProps {
  */
 export function VolumeTrendSection({
   rangeId,
+  workspaceQuery = "workspace=all",
   customRange,
   className,
   height = 240,
@@ -215,7 +217,7 @@ export function VolumeTrendSection({
     setError(null);
     try {
       const res = await fetch(
-        `/api/overview/volume-trend?${rangeQuery}&range=${rangeId}`,
+        `/api/overview/volume-trend?${rangeQuery}&range=${rangeId}&${workspaceQuery}`,
         { cache: "no-store" },
       );
       if (!res.ok) {
@@ -229,7 +231,7 @@ export function VolumeTrendSection({
     } finally {
       setIsLoading(false);
     }
-  }, [rangeQuery, rangeId]);
+  }, [rangeQuery, rangeId, workspaceQuery]);
 
   useEffect(() => {
     void load();

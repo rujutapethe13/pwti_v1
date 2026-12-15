@@ -117,10 +117,14 @@ function aggregateWindow(
 
 export async function fetchOverviewStatCards(
   _supabase: SupabaseClient,
-  { organizationId, range, boardIds = null }: OverviewStatCardsOptions,
+  { organizationId, range, workspaceIds = null, boardIds = null }: OverviewStatCardsOptions,
 ): Promise<StatCardsResult & { generatedAt: string; todayIST: string; boardsWithoutUploadMapping: Array<{ board_id: string; board_name: string }>; boardsWithoutUploadDate: Array<{ board_id: string; board_name: string }>; boardUploadColumns: Array<{ board_id: string; board_name: string; column_label: string; source: "mapping" | "label" }>; missingReceivedDateCount: number; unlinkedReferenceCount: number }> {
   const scope = await getLiveJobScope(organizationId);
+  const allowedWorkspaces = workspaceIds === null ? null : new Set(workspaceIds);
   let jobs = scope.jobs;
+  if (allowedWorkspaces) {
+    jobs = jobs.filter((job) => job.workspace_id && allowedWorkspaces.has(job.workspace_id));
+  }
   if (boardIds && boardIds.length > 0) {
     const allowed = new Set(boardIds);
     jobs = jobs.filter((j) => allowed.has(j.board_id));
@@ -133,7 +137,7 @@ export async function fetchOverviewStatCards(
   const unmappedBoards = new Set(scope.boardsWithoutUploadDate.map((b) => b.board_id));
   const mappedJobs = jobs.filter((j) => !unmappedBoards.has(j.board_id));
 
-  const bounds = await fetchDataBounds(_supabase, organizationId, null);
+  const bounds = await fetchDataBounds(_supabase, organizationId, workspaceIds);
   const window = narrowAllTimeRange(range, bounds);
   const prior = priorPeriod(window);
 
@@ -155,14 +159,15 @@ export async function fetchOverviewStatCards(
     priorTo: prior.to,
   }, coverage);
 
+  const allowedBoardIds = new Set(jobs.map((job) => job.board_id));
   return {
     ...cards,
     generatedAt: scope.generatedAt,
     todayIST: scope.todayIST,
-    boardsWithoutUploadMapping: scope.boardsWithoutUploadMapping,
-    boardsWithoutUploadDate: scope.boardsWithoutUploadDate,
-    boardUploadColumns: scope.boardsWithUploadDate,
-    missingReceivedDateCount: scope.missingReceivedDate.length,
-    unlinkedReferenceCount: scope.unlinkedReferences.length,
+    boardsWithoutUploadMapping: scope.boardsWithoutUploadMapping.filter((board) => allowedBoardIds.has(board.board_id)),
+    boardsWithoutUploadDate: scope.boardsWithoutUploadDate.filter((board) => allowedBoardIds.has(board.board_id)),
+    boardUploadColumns: scope.boardsWithUploadDate.filter((board) => allowedBoardIds.has(board.board_id)),
+    missingReceivedDateCount: scope.missingReceivedDate.filter((row) => allowedBoardIds.has(row.board_id)).length,
+    unlinkedReferenceCount: scope.unlinkedReferences.filter((row) => allowedBoardIds.has(row.board_id)).length,
   };
 }

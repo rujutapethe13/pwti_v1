@@ -12,6 +12,7 @@ import {
 } from "./resolve";
 
 import type { AppRole, SessionIdentity } from "./types";
+import { CLIENT360_EDIT, CLIENT360_VIEW, getClient360Permissions, type Client360Permission } from "./permissions";
 
 /**
  * Guards for anything that mutates.
@@ -165,3 +166,54 @@ export async function requirePageAccess(
     redirect("/access-required");
   }
 }
+// ── Client 360 feature permissions (see permissions.ts for the mapping) ──────
+
+async function auditClient360(action: string, payload: Record<string, unknown>, organizationId?: string | null) {
+  console.warn(`[client360-audit] ${action}`, payload);
+  try {
+    const { createServiceClient } = await import("@/lib/supabase/server");
+    const supabase = await createServiceClient();
+    await supabase.from("activity_logs").insert({
+      organization_id: organizationId ?? null,
+      actor_user_id: typeof payload.userId === "string" ? payload.userId : null,
+      action,
+      payload,
+    });
+  } catch { /* audit is best-effort; denial still enforced above */ }
+}
+
+export async function logClient360Denied(identity: SessionIdentity | null, route: string, permission: Client360Permission) {
+  await auditClient360("client360.access_denied", {
+    userId: identity?.userId ?? null, email: identity?.email ?? null,
+    route, permission, timestamp: new Date().toISOString(),
+  }, identity?.organizationId);
+}
+
+export async function logClient360Edit(identity: SessionIdentity, field: string, oldValue: unknown, newValue: unknown, extra: Record<string, unknown> = {}) {
+  await auditClient360("client360.edit", {
+    userId: identity.userId, email: identity.email, field,
+    oldValue: oldValue ?? null, newValue: newValue ?? null,
+    timestamp: new Date().toISOString(), ...extra,
+  }, identity.organizationId);
+}
+
+export async function assertClient360(
+  permission: Client360Permission,
+  route = "client-360",
+): Promise<{ ok: true; identity: SessionIdentity } | GuardDenied> {
+  const authed = await assertAuthenticated();
+  if (!authed.ok) return authed;
+  const perms = getClient360Permissions(authed.identity);
+  const allowed = permission === CLIENT360_EDIT ? perms.canEdit : perms.canView;
+  if (!allowed) {
+    void logClient360Denied(authed.identity, route, permission);
+    return deny(403, permission === CLIENT360_EDIT
+      ? "You need edit permission to change Client 360."
+      : "You don't have access to Client 360. Ask an admin for access.");
+  }
+  return authed;
+}
+
+export const assertClient360View = (route?: string) => assertClient360(CLIENT360_VIEW, route);
+export const assertClient360Edit = (route?: string) => assertClient360(CLIENT360_EDIT, route);
+export { getClient360Permissions };

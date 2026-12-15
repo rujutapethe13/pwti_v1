@@ -1,6 +1,7 @@
 "use server";
 
 import { fetchClient360DailyActivity } from "./daily-activity-service";
+import { assertClient360View } from "@/lib/rbac/guards";
 import type { Client360DailyActivity } from "./types";
 import { fetchActivity } from "./daily-activity-service";
 import type { ActivityData, ActivityMode } from "./types";
@@ -11,6 +12,8 @@ export async function fetchActivityAction(options: {
   onlyMine?: boolean;
 } = {}): Promise<{ data: ActivityData | null; error: string | null; status: number }> {
   try {
+    const guard = await assertClient360View("client360:fetchActivityAction");
+    if (!guard.ok) return { data: null, error: guard.reason, status: guard.status };
     return { data: await fetchActivity(options), error: null, status: 200 };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
@@ -23,6 +26,8 @@ export async function fetchClient360DailyActivityAction(
   options: { selectedDate?: string; clientId?: string } = {},
 ): Promise<{ data: Client360DailyActivity | null; error: string | null; status: number }> {
   try {
+    const guard = await assertClient360View("client360:fetchClient360DailyActivityAction");
+    if (!guard.ok) return { data: null, error: guard.reason, status: guard.status };
     const data = await fetchClient360DailyActivity({
       selectedDate: options.selectedDate,
       clientId: options.clientId,
@@ -59,6 +64,8 @@ export async function fetchActivityTasksAction(options: {
   onlyMine?: boolean;
 } = {}): Promise<{ data: ActivityTasksResponse | null; error: string | null; status: number }> {
   try {
+    const guard = await assertClient360View("client360:fetchActivityTasksAction");
+    if (!guard.ok) return { data: null, error: guard.reason, status: guard.status };
     const data = await fetchActivityTasks(options);
     return { data, error: null, status: 200 };
   } catch (err) {
