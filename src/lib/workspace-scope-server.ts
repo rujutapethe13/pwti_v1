@@ -40,6 +40,27 @@ export async function resolveOverviewWorkspaceScope(requestedId: string | null) 
   };
 }
 
+export async function resolveAccessibleBoardScope() {
+  const accessible = await getUserWorkspaces();
+  const workspaceIds = accessible.map((workspace) => workspace.id);
+  if (workspaceIds.length === 0) {
+    return { workspaceIds, boardIds: [] as string[] };
+  }
+
+  const supabase = await createServiceClient();
+  const { data, error } = await supabase
+    .from("boards")
+    .select("id")
+    .in("workspace_id", workspaceIds)
+    .neq("status", "archived");
+  if (error) throw new Error(error.message);
+
+  return {
+    workspaceIds,
+    boardIds: (data ?? []).map((board) => String(board.id)),
+  };
+}
+
 export function intersectBoardIds(requestedIds: string[], allowedIds: string[]): string[] {
   if (!requestedIds.length) return allowedIds;
   const requested = new Set(requestedIds);

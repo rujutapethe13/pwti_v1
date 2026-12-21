@@ -23,7 +23,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       console.error(
         `[backup] OneDrive OAuth configuration is missing or invalid: ${oauth.missing.join(", ")}`,
       );
-      return NextResponse.json({ error: "OneDrive connection is not configured" }, { status: 500 });
+      return NextResponse.json(
+        { error: "OneDrive connection is not configured", missing: oauth.missing },
+        { status: 500 },
+      );
     }
     const { MS_CLIENT_ID: clientId, MS_TENANT_ID: tenantId, MS_REDIRECT_URI: redirectUri, MS_CLIENT_SECRET: clientSecret } = oauth.values;
 

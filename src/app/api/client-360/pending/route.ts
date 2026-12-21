@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { assertClient360View } from "@/lib/rbac/guards";
 import { createServiceClient } from "@/lib/supabase/server";
 import { getUserOrganizationId } from "@/lib/organization";
+import { resolveAccessibleBoardScope } from "@/lib/workspace-scope-server";
 import { checkAndRefreshSnapshotIfNeeded } from "@/features/client-360/daily-activity-service";
 
 const MAX_RANGE_DAYS = 180;
@@ -113,6 +114,7 @@ export async function GET(request: NextRequest) {
   }
 
   const supabase = await createServiceClient();
+  const { boardIds: accessibleBoardIds } = await resolveAccessibleBoardScope();
 
   // Ensure the materialized snapshot is fresh before querying it.
   await checkAndRefreshSnapshotIfNeeded(supabase);
@@ -173,6 +175,7 @@ export async function GET(request: NextRequest) {
       "record_id, board_id, workspace_id, client_id, job_date, due_date, volume, status, is_pending",
     )
     .eq("organization_id", organizationId)
+    .in("board_id", accessibleBoardIds)
     .eq("is_pending", true);
 
   if (resolvedDateField) {

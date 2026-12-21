@@ -1,7 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
-import { after, NextRequest, NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
-import { createBackupRun, cleanupOldTemporaryFiles } from "@/lib/backup/run";
+import { createBackupRun, cleanupOldTemporaryFiles, markStaleRunsInterrupted } from "@/lib/backup/run";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,6 +39,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (!hasValidCronAuthorization(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
+    const interruptedStaleRuns = await markStaleRunsInterrupted();
     const removedTempObjects = await cleanupOldTemporaryFiles();
     const supabase = await createServiceClient();
     const activeRuns: Array<{ id: string; workspace_id: string }> = [];
@@ -96,6 +98,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({
       startedRuns: started.length,
       resumedRuns: resumed.length,
+      interruptedStaleRuns,
       runIds: [...resumed, ...started],
       failures,
       removedTempObjects,

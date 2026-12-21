@@ -8,6 +8,10 @@ import { SignOutConfirmation } from "@/components/shared/use-sign-out";
 import { WorkspacePanel } from "@/components/shared/workspace-panel";
 import { GlobalTopBar } from "@/components/shared/global-top-bar";
 import { IconRail } from "@/components/shared/icon-rail";
+import { RegionTreeProvider } from "@/features/regions/region-tree-context";
+import { RegionWorkspaceGate } from "@/features/regions/region-workspace-gate";
+import { useWorkspace } from "@/lib/workspace-context";
+import { RenderErrorBoundary } from "@/components/shared/render-error-boundary";
 
 /**
  * The shell around every signed-in page.
@@ -34,27 +38,45 @@ import { IconRail } from "@/components/shared/icon-rail";
  * ── Settings pages hide the workspace panel ──────────────────────────────────
  * On /settings and /account/settings/* routes, only the icon rail remains.
  */
+/** Development-only notice: rendered below the top bar so it never overlaps it. */
+function DevModeNotice() {
+  if (process.env.NODE_ENV !== "development") return null;
+  return (
+    <div className="bg-amber-500/10 border-b border-amber-200/60 p-3 text-xs text-amber-900">
+      Running in development mode ({process.env.NODE_ENV}). Production deployments should run npm run build then next start -- not next dev.
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const { activeRegionId } = useWorkspace();
   const isSettingsPage = pathname === "/settings" || pathname.startsWith("/account/settings");
 
   return (
-    <UserProvider>
-      <div className="flex h-screen overflow-hidden">
-        <div className="hidden md:contents">
-          <IconRail />
-          {!isSettingsPage && <WorkspacePanel />}
-        </div>
+    <RenderErrorBoundary>
+      <UserProvider>
+        <RegionTreeProvider key={activeRegionId}>
+          <div className="flex h-screen overflow-hidden">
+            <div className="hidden md:contents">
+              <IconRail />
+              {!isSettingsPage && <WorkspacePanel key={activeRegionId} />}
+            </div>
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <GlobalTopBar />
-          <MobileHeader />
-          <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">{children}</main>
-          <MobileBottomNav />
-        </div>
-      </div>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <GlobalTopBar />
+              <DevModeNotice />
+              <MobileHeader />
+              <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+                <RegionWorkspaceGate key={activeRegionId}>{children}</RegionWorkspaceGate>
+              </main>
+              <MobileBottomNav />
+            </div>
+          </div>
 
-      <SignOutConfirmation />
-    </UserProvider>
+          <SignOutConfirmation />
+        </RegionTreeProvider>
+      </UserProvider>
+    </RenderErrorBoundary>
   );
 }

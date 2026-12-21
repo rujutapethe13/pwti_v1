@@ -139,7 +139,7 @@ function RelativeTime() {
 
   return (
     <span className="text-muted-foreground text-xs font-medium tracking-wide">
-      {dateLabel.toUpperCase()} &middot; {timeLabel}
+{dateLabel.toUpperCase()} {"\u00b7"} {timeLabel}
     </span>
   );
 }

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { captureBackupView } from "@/lib/backup/capture";
+import { formatBackupCaptureDiagnostics, isBackupCaptureReady, type BackupCaptureDiagnostics } from "@/lib/backup/capture-readiness";
 import { supabase } from "@/lib/supabase/client";
 
 interface BackupFile {
@@ -17,7 +18,7 @@ interface BackupFile {
 
 interface BackupRun {
   id: string;
-  status: "running" | "success" | "partial" | "failed";
+  status: "running" | "success" | "partial" | "failed" | "interrupted";
   trigger_type: "manual" | "cron";
   started_at: string;
   completed_at: string | null;
@@ -68,28 +69,203 @@ function statusLabel(status: BackupRun["status"]): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
-async function waitForView(iframe: HTMLIFrameElement, viewId: string): Promise<HTMLElement> {
+type CaptureStage = "signing" | "navigating" | "document_loaded" | "ready_signal_received" | "view_ready" | "capturing" | "uploading" | "committing" | "completed";
+
+function logCaptureStage(
+  stage: CaptureStage | "failed",
+  viewType: string,
+  startedAt: number,
+  error?: unknown,
+  failedAt?: CaptureStage,
+): void {
+  const errorName = error instanceof Error ? error.name : error ? "UnknownError" : undefined;
+  console.info("[backup:view]", {
+    stage,
+    viewType,
+    elapsedMs: Date.now() - startedAt,
+    ...(failedAt ? { failedAt } : {}),
+    ...(errorName ? { error: errorName } : {}),
+  });
+}
+
+async function waitForView(
+  iframe: HTMLIFrameElement,
+  url: string,
+  expected: { boardId: string; viewId: string; viewType: string },
+  report: (stage: "navigating" | "document_loaded" | "ready_signal_received" | "view_ready", diagnostics: BackupCaptureDiagnostics) => void,
+): Promise<HTMLElement> {
   return new Promise((resolve, reject) => {
-    const deadline = Date.now() + 90_000;
+    const readyDeadline = Date.now() + 75_000;
+    const settleDeadline = Date.now() + 90_000;
+    let readySince: number | null = null;
+    let documentLoaded = false;
+    let rootFound = false;
+    let readySignalReceived = false;
+    let readySignalIdsMatch: boolean | null = null;
+    let readySignal: BackupCaptureDiagnostics["readySignal"] = null;
+    let observed = { boardId: "", viewId: "", viewType: "", ready: false };
+    let width = 0;
+    let height = 0;
+    const consoleErrors: string[] = [];
+    const networkErrors: string[] = [];
+    const diagnostics = (stage: string): BackupCaptureDiagnostics => ({
+      stage,
+      documentLoaded,
+      rootFound,
+      expected,
+      observed,
+      readySignalSent: observed.ready,
+      readySignalReceived,
+      readySignalIdsMatch,
+      readySignal,
+      width,
+      height,
+      iframeWidth: iframe.getBoundingClientRect().width,
+      iframeHeight: iframe.getBoundingClientRect().height,
+      consoleErrors: consoleErrors.slice(-5),
+      networkErrors: networkErrors.slice(-5),
+    });
+    const addBounded = (items: string[], value: string) => {
+      if (value && !items.includes(value)) items.push(value.slice(0, 240));
+      if (items.length > 10) items.shift();
+    };
+    const safeText = (values: unknown[]) => values.map((value) => {
+      const text = value instanceof Error ? `${value.name}: ${value.message}` : String(value);
+      return text.replace(/https?:\/\/[^\s"'<>]+/g, (rawUrl) => {
+        try {
+          const parsed = new URL(rawUrl);
+          return `${parsed.origin}${parsed.pathname}`;
+        } catch {
+          return "[url]";
+        }
+      });
+    }).join(" ").slice(0, 240);
+    let frameWindow: (Window & typeof globalThis) | null = null;
+    let originalConsoleError: typeof console.error | null = null;
+    const onFrameError = (event: Event) => {
+      const errorEvent = event as ErrorEvent;
+      addBounded(consoleErrors, errorEvent.message || "frame error");
+    };
+    const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+      addBounded(consoleErrors, `unhandledrejection: ${safeText([event.reason])}`);
+    };
+    const onResourceError = (event: Event) => {
+      const target = event.target;
+      if (!frameWindow || !(target instanceof frameWindow.Element)) return;
+      const resource = target as Element & { src?: string; href?: string };
+      const rawUrl = resource.getAttribute("src") || resource.getAttribute("href") || target.tagName;
+      addBounded(networkErrors, `resource error: ${safeText([rawUrl])}`);
+    };
+    const onReadySignal = (event: MessageEvent) => {
+      if (event.source !== iframe.contentWindow || event.origin !== window.location.origin) return;
+      const signal = event.data as { type?: string; boardId?: string; viewId?: string; viewType?: string };
+      if (signal?.type !== "powerweave:backup-view-ready") return;
+      readySignalReceived = true;
+      readySignal = {
+        boardId: signal.boardId ?? "",
+        viewId: signal.viewId ?? "",
+        viewType: signal.viewType ?? "",
+      };
+      readySignalIdsMatch = signal.boardId === expected.boardId
+        && signal.viewId === expected.viewId
+        && signal.viewType?.toLowerCase() === expected.viewType.toLowerCase();
+      report("ready_signal_received", diagnostics("ready_signal_received"));
+    };
+    const cleanup = () => {
+      window.clearInterval(timer);
+      iframe.removeEventListener("load", onLoad);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("message", onReadySignal);
+      frameWindow?.removeEventListener("error", onFrameError);
+      frameWindow?.removeEventListener("unhandledrejection", onUnhandledRejection);
+      iframe.contentDocument?.removeEventListener("error", onResourceError, true);
+      if (frameWindow && originalConsoleError) frameWindow.console.error = originalConsoleError;
+    };
+    const onLoad = () => {
+      documentLoaded = true;
+      frameWindow = iframe.contentWindow as (Window & typeof globalThis) | null;
+      if (frameWindow) {
+        frameWindow.addEventListener("error", onFrameError);
+        frameWindow.addEventListener("unhandledrejection", onUnhandledRejection);
+        originalConsoleError = frameWindow.console.error;
+        frameWindow.console.error = (...args) => {
+          addBounded(consoleErrors, safeText(args));
+          originalConsoleError?.apply(frameWindow?.console, args);
+        };
+        iframe.contentDocument?.addEventListener("error", onResourceError, true);
+      }
+      report("document_loaded", diagnostics("document_loaded"));
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") return;
+      cleanup();
+      reject(new Error(`Backup tab is in the background; keep it visible to capture this view ${formatBackupCaptureDiagnostics(diagnostics("visibility_hidden"))}`));
+    };
     const timer = window.setInterval(() => {
       try {
         const document = iframe.contentDocument;
         const root = document?.querySelector<HTMLElement>("[data-backup-capture-root]");
-        if (root?.dataset.backupViewReady === "true" && root.dataset.backupViewId === viewId) {
-          window.clearInterval(timer);
-          resolve(root);
-          return;
+        const bounds = root?.getBoundingClientRect();
+        rootFound = !!root;
+        width = bounds?.width ?? 0;
+        height = bounds?.height ?? 0;
+        observed = {
+          boardId: root?.dataset.backupBoardId ?? "",
+          viewId: root?.dataset.backupViewId ?? "",
+          viewType: root?.dataset.backupViewType ?? "",
+          ready: root?.dataset.backupViewReady === "true",
+        };
+        const signal = frameWindow?.performance.getEntriesByType("resource")
+          .filter((entry) => Number((entry as PerformanceResourceTiming & { responseStatus?: number }).responseStatus) >= 400)
+          .map((entry) => {
+            const resource = new URL(entry.name, window.location.origin);
+            const status = Number((entry as PerformanceResourceTiming & { responseStatus?: number }).responseStatus);
+            return `HTTP ${status} ${resource.origin}${resource.pathname}`;
+          }) ?? [];
+        signal.forEach((entry) => addBounded(networkErrors, entry));
+        const ready = root && bounds && isBackupCaptureReady({
+          ...observed,
+          width,
+          height,
+        }, expected);
+        if (root && ready) {
+          if (readySince === null) readySince = Date.now();
+          if (Date.now() - readySince >= 8_000) {
+            cleanup();
+            report("view_ready", diagnostics("view_ready"));
+            resolve(root);
+            return;
+          }
+        } else {
+          readySince = null;
         }
       } catch {
-        window.clearInterval(timer);
-        reject(new Error("Could not access the board preview for screenshot capture"));
-        return;
+        if (documentLoaded) {
+          cleanup();
+          reject(new Error(`Could not access the loaded board view ${formatBackupCaptureDiagnostics(diagnostics("frame_access_error"))}`));
+          return;
+        }
       }
-      if (Date.now() >= deadline) {
-        window.clearInterval(timer);
-        reject(new Error("Timed out waiting for the board view to render"));
+      if (Date.now() >= settleDeadline) {
+        cleanup();
+        reject(new Error(`Timed out waiting for the requested board view to become ready ${formatBackupCaptureDiagnostics(diagnostics("settle_timeout"))}`));
+      } else if (Date.now() >= readyDeadline && readySince === null) {
+        cleanup();
+        reject(new Error(`Timed out waiting for the requested board view to become ready ${formatBackupCaptureDiagnostics(diagnostics("ready_timeout"))}`));
       }
     }, 250);
+    iframe.addEventListener("load", onLoad);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("message", onReadySignal);
+    frameWindow = iframe.contentWindow as (Window & typeof globalThis) | null;
+    frameWindow?.addEventListener("error", onFrameError);
+    frameWindow?.addEventListener("unhandledrejection", onUnhandledRejection);
+    if (document.visibilityState !== "visible") {
+      onVisibilityChange();
+      return;
+    }
+    report("navigating", diagnostics("navigating"));
+    iframe.src = url;
   });
 }
 
@@ -102,6 +278,13 @@ export function BackupSettings({ workspaceId, workspaceName }: BackupSettingsPro
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const loadData = useCallback(async () => {
+    // Mark runs that lost their client (closed tab, refresh, server timeout) as
+    // interrupted so they surface as resumable instead of stuck on "Running".
+    await fetch(`/api/backup/runs/mark-stale-interrupted`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId }),
+    }).catch(() => undefined);
     const response = await fetch(`/api/backup/runs?workspaceId=${encodeURIComponent(workspaceId)}`, {
       cache: "no-store",
     });
@@ -127,55 +310,83 @@ export function BackupSettings({ workspaceId, workspaceName }: BackupSettingsPro
   }, [loadData]);
 
   const captureAndUploadView = async (runId: string, board: BoardProgress, view: BackupView) => {
-    const signResponse = await fetch("/api/backup/uploads/sign", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ runId, boardId: board.id, viewId: view.id }),
-    });
-    const signed = await responseJson<{ fileId: string; path: string; token: string }>(signResponse);
-
+    const startedAt = Date.now();
+    let stage: CaptureStage = "signing";
+    logCaptureStage(stage, view.type, startedAt);
+    let signed: { fileId: string; path: string; token: string } | null = null;
     try {
+      const signResponse = await fetch("/api/backup/uploads/sign", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runId, boardId: board.id, viewId: view.id }),
+      });
+      signed = await responseJson<{ fileId: string; path: string; token: string }>(signResponse);
+
       const iframe = iframeRef.current;
       if (!iframe) throw new Error("Board preview is unavailable");
       const url = new URL(`/${encodeURIComponent(board.slug)}`, window.location.origin);
       url.searchParams.set("backupCapture", "1");
       url.searchParams.set("backupView", view.id);
-      iframe.src = url.toString();
-      const element = await waitForView(iframe, view.id);
+      stage = "navigating";
+      const element = await waitForView(iframe, url.toString(), {
+        boardId: board.id,
+        viewId: view.id,
+        viewType: view.type,
+      }, (nextStage, diagnostics) => {
+        stage = nextStage;
+        logCaptureStage(stage, view.type, startedAt);
+        if (nextStage === "ready_signal_received") {
+          console.info("[backup:view:readiness]", diagnostics);
+        }
+      });
+      if (document.visibilityState !== "visible") {
+        throw new Error("Backup tab is in the background; keep it visible to capture this view");
+      }
+      stage = "capturing";
+      logCaptureStage(stage, view.type, startedAt);
       const image = await captureBackupView(element);
+      stage = "uploading";
+      logCaptureStage(stage, view.type, startedAt);
       const { error } = await supabase.storage
         .from("backup-temp")
         .uploadToSignedUrl(signed.path, signed.token, image, { contentType: "image/png", upsert: true });
       if (error) throw new Error(`Could not upload ${view.name} screenshot: ${error.message}`);
 
+      stage = "committing";
+      logCaptureStage(stage, view.type, startedAt);
       const commitResponse = await fetch("/api/backup/uploads/commit", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ runId, boardId: board.id, viewId: view.id, fileId: signed.fileId }),
       });
       await responseJson(commitResponse);
+      logCaptureStage("completed", view.type, startedAt);
     } catch (error) {
-      await fetch("/api/backup/uploads/commit", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          runId,
-          boardId: board.id,
-          viewId: view.id,
-          fileId: signed.fileId,
-          error: error instanceof Error ? error.message : "Screenshot capture failed",
-        }),
-      }).catch(() => undefined);
+      logCaptureStage("failed", view.type, startedAt, error, stage);
+      if (signed) {
+        await fetch("/api/backup/uploads/commit", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            runId,
+            boardId: board.id,
+            viewId: view.id,
+            fileId: signed.fileId,
+            error: error instanceof Error ? error.message : "Screenshot capture failed",
+          }),
+        }).catch(() => undefined);
+      }
       throw error;
     }
   };
 
-  const startBackup = async (existingRun?: BackupRun) => {
+  const startBackup = async (existingRun?: BackupRun, retryFailedViews = false) => {
     setRunning(true);
     setProgress({ done: 0, total: 0, label: "Starting backup..." });
     const iframe = document.createElement("iframe");
     iframe.title = "Backup board view renderer";
-    iframe.style.cssText = "position:fixed;left:-20000px;top:0;width:1600px;height:1100px;border:0;opacity:1;pointer-events:none;";
+    iframe.style.cssText = "position:fixed;left:0;top:0;width:1600px;height:1100px;border:0;opacity:0.01;z-index:2147483647;pointer-events:none;";
+    iframe.setAttribute("aria-hidden", "true");
     document.body.appendChild(iframe);
     iframeRef.current = iframe;
 
@@ -197,9 +408,14 @@ export function BackupSettings({ workspaceId, workspaceName }: BackupSettingsPro
           total: started.boardCount,
           label: completedBoards >= started.boardCount ? "Finalizing manifest and retention..." : "Exporting board data...",
         });
-        const resumeQuery = existingRun && firstContinuation ? "?resume=1" : "";
+        const query = new URLSearchParams();
+        if (retryFailedViews) query.set("retryFailedViews", "1");
+        else if (existingRun) query.set("viewMode", "resume");
+        if (existingRun && firstContinuation) query.set("resume", "1");
         firstContinuation = false;
-        const continueResponse = await fetch(`/api/backup/runs/${encodeURIComponent(started.runId)}/continue${resumeQuery}`, {
+        const queryString = query.toString();
+        const suffix = queryString ? `?${queryString}` : "";
+        const continueResponse = await fetch(`/api/backup/runs/${encodeURIComponent(started.runId)}/continue${suffix}`, {
           method: "POST",
         });
         const next = await responseJson<{ done: boolean; board?: BoardProgress }>(continueResponse);
@@ -256,6 +472,9 @@ export function BackupSettings({ workspaceId, workspaceName }: BackupSettingsPro
   const progressPercent = progress.total > 0
     ? Math.min(100, Math.round((progress.done / progress.total) * 100))
     : running ? 5 : 0;
+
+  const activeRun = history.find((run) => run.status === "running");
+  const isActive = running || !!activeRun;
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-6 sm:p-8">
@@ -318,10 +537,15 @@ export function BackupSettings({ workspaceId, workspaceName }: BackupSettingsPro
             Manual backups include a PNG for every saved view. Daily scheduled backups include Excel and manifest files; view images are marked as needing a browser.
           </p>
           <div className="flex flex-wrap items-center gap-3">
-            <Button onClick={() => void startBackup()} disabled={running || !connection.connected || loading}>
+            <Button onClick={() => void startBackup()} disabled={isActive || !connection.connected || loading}>
               {running ? <RefreshCw className="size-4 animate-spin" aria-hidden="true" /> : <HardDriveDownload className="size-4" aria-hidden="true" />}
               {running ? "Backing up..." : "Back up now"}
             </Button>
+            {activeRun && (
+              <span className="text-xs text-muted-foreground">
+                Cannot start: backup {activeRun.id.slice(-6)} is already running.
+              </span>
+            )}
             <span className="text-xs text-muted-foreground">Daily at 04:30 UTC · keeps the latest 14 backups</span>
           </div>
           {running && (
@@ -368,11 +592,30 @@ export function BackupSettings({ workspaceId, workspaceName }: BackupSettingsPro
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      {(run.status === "running" || run.status === "failed") && run.trigger_type === "manual" && (
-                        <Button variant="outline" size="sm" onClick={() => void startBackup(run)} disabled={running}>
-                          Resume
-                        </Button>
+                      {run.trigger_type === "manual" && (
+                        run.status === "running" || run.status === "failed" || run.status === "partial" || run.status === "interrupted"
+                      ) && (
+                        <>
+                          <Button variant="outline" size="sm" onClick={() => void startBackup(run)} disabled={running || run.status === "running"}>
+                            Resume
+                          </Button>
+                          {(running || run.status === "running") && (
+                            <span className="text-xs text-muted-foreground">
+                              {run.status === "running"
+                                ? "Cannot resume: this backup is already active."
+                                : "Cannot resume: another backup is already in progress."}
+                            </span>
+                          )}
+                        </>
                       )}
+                      {run.trigger_type === "manual"
+                        && run.status !== "running"
+                        && run.files.some((file) => file.status === "failed" && file.file_path.startsWith("views/") && file.file_path.endsWith(".png"))
+                        && (
+                          <Button variant="outline" size="sm" onClick={() => void startBackup(run, true)} disabled={running || isActive}>
+                            Retry failed views
+                          </Button>
+                        )}
                       {run.onedrive_url && (
                         <Button asChild variant="outline" size="sm">
                           <a href={run.onedrive_url} target="_blank" rel="noreferrer">

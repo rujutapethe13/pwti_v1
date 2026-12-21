@@ -34,8 +34,8 @@ board/record/group/column/member counts. `manifest.json` includes schema
 version, app version, file paths, sizes, SHA-256 hashes, and file-level status.
 As with any self-describing manifest, it does not include its own hash.
 
-Manual backups render all saved board views in a same-origin hidden browser
-frame using `modern-screenshot`; each PNG uploads directly from the browser to
+Manual backups render all saved board views sequentially in a same-origin,
+transparent in-viewport browser frame using `modern-screenshot`; each PNG uploads directly from the browser to
 Supabase Storage through a short-lived signed upload URL, then server code
 moves it to OneDrive and removes the temporary object. No PNG is sent through a
 Vercel API request body. Scheduled backups do not launch a browser: Excel and
@@ -63,6 +63,9 @@ their files distinct.
 4. Select **Back up now**. Progress is shown while the server exports one board
    at a time and the browser captures each view. If the page is interrupted,
    use **Resume** on that manual run in Backup history.
+   For a completed/partial run, **Retry failed views** retries only failed PNG
+   files; successful PNGs and board workbooks are left untouched. Keep this tab
+   visible while screenshots are rendering.
 5. Check Backup history for success/partial/failed status, per-file errors, and
    the **Open OneDrive folder** link.
 6. Confirm `workspace-summary.xlsx`, `manifest.json`, board workbooks, and a PNG
@@ -86,11 +89,17 @@ run; new runs default to 14.
 
 ## Database setup
 
-Run the complete file
-[`supabase/migrations/20261215000000_onedrive_backups.sql`](./supabase/migrations/20261215000000_onedrive_backups.sql)
-in the Supabase Dashboard SQL Editor. It creates the connection, run, and file
-tables, indexes, and owner/admin RLS policies. Migration files are applied
-manually in this project; do not use `supabase db push`.
+Run the complete files, in timestamp order, in the Supabase Dashboard SQL
+Editor:
+
+1. [`supabase/migrations/20261215000000_onedrive_backups.sql`](./supabase/migrations/20261215000000_onedrive_backups.sql)
+   creates the connection, run, and file tables, indexes, and owner/admin RLS
+   policies.
+2. [`supabase/migrations/20261217000000_backup_interrupted_status.sql`](./supabase/migrations/20261217000000_backup_interrupted_status.sql)
+   adds resumable interrupted runs and heartbeat tracking.
+
+Migration files are applied manually in this project; do not use
+`supabase db push`.
 
 ## Troubleshooting
 
@@ -108,9 +117,11 @@ manually in this project; do not use `supabase db push`.
   owner/admin and that the migration has been applied.
 - **429/503 responses:** Graph requests retry using `Retry-After`, then
   exponential backoff. Check Microsoft service availability if retries exhaust.
-- **Screenshot missing:** keep the settings page open until completion. The
-  browser must be able to render the board view; the signed Storage upload
-  expires and abandoned objects are cleaned up after 24 hours.
+- **Screenshot missing:** keep the settings page open and visible until
+  completion. The capture frame verifies the requested board, view, type, and
+  non-zero layout before capture; stage diagnostics appear in the browser
+  console as `[backup:view]`. The signed Storage upload expires and abandoned
+  objects are cleaned up after 24 hours.
 - **Build/test checks:** run `pnpm exec vitest run src/tests/unit/backup.test.ts
   src/tests/unit/backup-graph.test.ts`, `pnpm run typecheck`, and
   `pnpm run build`. The repository currently has unrelated baseline type errors;

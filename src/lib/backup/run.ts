@@ -19,11 +19,29 @@ interface BackupRunRow {
   id: string;
   workspace_id: string;
   trigger_type: "manual" | "cron";
-  status: "running" | "success" | "partial" | "failed";
+  status: "running" | "success" | "partial" | "failed" | "interrupted";
   board_ids: string[];
   current_board_index: number;
   folder_path: string;
   retention_count: number;
+  started_at: string;
+  completed_at: string | null;
+  heartbeat_at?: string;
+  error_details: unknown[];
+}
+
+export const RESUMABLE_STATUSES: BackupRunRow["status"][] = ["failed", "partial", "interrupted"];
+
+export function isResumableStatus(status: BackupRunRow["status"]): boolean {
+  return RESUMABLE_STATUSES.includes(status);
+}
+
+export function shouldCaptureBackupView(
+  status: unknown,
+  viewMode: "pending" | "resume" | "failed-only",
+): boolean {
+  return (status === "pending" && viewMode !== "failed-only")
+    || (status === "failed" && viewMode !== "pending");
 }
 
 interface BackupBoardView {
@@ -250,6 +268,21 @@ export async function createBackupRun(
     .maybeSingle();
   if (workspaceError || !workspace) throw new Error(`Could not load workspace: ${workspaceError?.message ?? "not found"}`);
 
+  const { data: activeRun, error: activeRunError } = await supabase
+    .from("backup_runs")
+    .select("id, started_at, status")
+    .eq("workspace_id", workspaceId)
+    .eq("status", "running")
+    .order("started_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (activeRunError) throw new Error(`Could not check for an active backup: ${activeRunError.message}`);
+  if (activeRun) {
+    throw new Error(
+      `A backup is already running for this workspace (started ${new Date(String(activeRun.started_at)).toLocaleString()}). Wait for it to finish or resume it instead.`,
+    );
+  }
+
   const boardIds: string[] = [];
   for (let from = 0; ; from += PAGE_SIZE) {
     const { data, error } = await supabase
@@ -277,6 +310,7 @@ export async function createBackupRun(
       board_ids: boardIds,
       folder_path: folderPath,
       retention_count: DEFAULT_RETENTION,
+      heartbeat_at: new Date().toISOString(),
     })
     .select("*")
     .single();
@@ -370,13 +404,28 @@ async function advanceBackupBoard(
 ): Promise<BackupRunRow> {
   const nextIndex = run.current_board_index + 1;
   const { error } = await supabase.from("backup_runs")
-    .update({ current_board_index: nextIndex })
+    .update({ current_board_index: nextIndex, heartbeat_at: new Date().toISOString() })
     .eq("id", run.id);
   if (error) throw new Error(`Could not advance backup progress: ${error.message}`);
-  return { ...run, current_board_index: nextIndex };
+  return { ...run, current_board_index: nextIndex, heartbeat_at: new Date().toISOString() };
 }
 
-export async function processNextBackupBoard(runId: string, retryFailedViews = false): Promise<{
+async function heartbeatRun(
+  supabase: Awaited<ReturnType<typeof createServiceClient>>,
+  run: BackupRunRow,
+): Promise<BackupRunRow> {
+  const now = new Date().toISOString();
+  const { error } = await supabase.from("backup_runs")
+    .update({ heartbeat_at: now })
+    .eq("id", run.id);
+  if (error) throw new Error(`Could not record backup heartbeat: ${error.message}`);
+  return { ...run, heartbeat_at: now };
+}
+
+export async function processNextBackupBoard(
+  runId: string,
+  viewMode: "pending" | "resume" | "failed-only" = "pending",
+): Promise<{
   done: boolean;
   board?: { id: string; name: string; slug: string; views: BackupBoardView[] };
 }> {
@@ -416,6 +465,7 @@ export async function processNextBackupBoard(runId: string, retryFailedViews = f
 
         for (const [index, view] of views.entries()) {
           let file = existingByView.get(view.id);
+          if (!file && viewMode === "failed-only") continue;
           if (!file) {
             const base = sanitizeBackupName(view.name);
             const standardPath = `views/${boardName}/${base}.png`;
@@ -432,20 +482,21 @@ export async function processNextBackupBoard(runId: string, retryFailedViews = f
             });
             file = { view_id: view.id, status: "pending" };
           }
-          if (file.status === "pending" || (retryFailedViews && file.status === "failed")) {
-            viewsToCapture.push(view);
-          }
-          if (index === views.length - 1) retryFailedViews = false;
+          if (shouldCaptureBackupView(file.status, viewMode)) viewsToCapture.push(view);
         }
 
         if (viewsToCapture.length) {
+          run = await heartbeatRun(supabase, run);
           return {
             done: false,
             board: { id: boardId, name: String(board.name), slug: String(board.slug), views: viewsToCapture },
           };
         }
         run = await advanceBackupBoard(supabase, run);
-        retryFailedViews = false;
+        continue;
+      }
+      if (viewMode === "failed-only") {
+        run = await advanceBackupBoard(supabase, run);
         continue;
       }
     }
@@ -453,6 +504,7 @@ export async function processNextBackupBoard(runId: string, retryFailedViews = f
   try {
     const exported = await exportBoard(supabase, run, boardId);
     if (run.trigger_type === "cron") run = await advanceBackupBoard(supabase, run);
+    run = await heartbeatRun(supabase, run);
     return {
       done: false,
       board: {
@@ -493,6 +545,7 @@ export async function processNextBackupBoard(runId: string, retryFailedViews = f
   }
   }
 
+  run = await heartbeatRun(supabase, run);
   await finalizeBackupRun(run);
   return { done: true };
 }
@@ -611,6 +664,39 @@ async function finalizeBackupRun(run: BackupRunRow): Promise<void> {
     onedrive_url:     folderUrl || folder?.onedrive_url,
   }).eq("id", run.id);
   if (updateError) throw new Error(`Could not complete backup run: ${updateError.message}`);
+}
+
+export async function markStaleRunsInterrupted(workspaceId: string | null = null, maxIdleMinutes = 120): Promise<number> {
+  const supabase = await createServiceClient();
+  const cutoff = new Date(Date.now() - maxIdleMinutes * 60 * 1000).toISOString();
+  let query = supabase.from("backup_runs")
+    .select("id, workspace_id, started_at, heartbeat_at, status, error_details")
+    .eq("status", "running")
+    .or(`heartbeat_at.lt.${cutoff},and(heartbeat_at.is.null,started_at.lt.${cutoff})`)
+    .order("started_at", { ascending: true });
+  if (workspaceId) query = query.eq("workspace_id", workspaceId);
+  const { data: stale, error } = await query;
+  if (error) throw new Error(`Could not find stale backup runs: ${error.message}`);
+  let removed = 0;
+  for (const run of stale ?? []) {
+    const runRow = run as unknown as BackupRunRow;
+    const lastBeat = runRow.heartbeat_at ?? runRow.started_at;
+    const { error: updateError } = await supabase.from("backup_runs")
+      .update({
+        status: "interrupted",
+        completed_at: new Date().toISOString(),
+        heartbeat_at: null,
+        error_details: [
+          ...(Array.isArray(runRow.error_details) ? runRow.error_details : []),
+          { error: `Backup interrupted: no heartbeat since ${new Date(lastBeat).toLocaleString()} (idle ${maxIdleMinutes} minutes)` },
+        ],
+      })
+      .eq("id", runRow.id)
+      .eq("status", "running");
+    if (updateError) throw new Error(`Could not mark stale run ${runRow.id} as interrupted: ${updateError.message}`);
+    removed += 1;
+  }
+  return removed;
 }
 
 export async function recordUploadedView(

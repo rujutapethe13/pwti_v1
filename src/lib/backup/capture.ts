@@ -3,7 +3,7 @@
 import { domToBlob } from "modern-screenshot";
 
 export async function captureBackupView(element: HTMLElement): Promise<Blob> {
-  await document.fonts.ready;
+  await element.ownerDocument.fonts.ready;
   await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
   const blob = await domToBlob(element, {

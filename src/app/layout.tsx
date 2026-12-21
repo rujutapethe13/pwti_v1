@@ -6,6 +6,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { StatusLabelMigration } from "@/components/shared/status-label-migration";
 import { UserProvider } from "@/lib/user-context";
 import { WorkspaceProvider } from "@/lib/workspace-context";
+import { GlobalErrorLogger } from "@/components/global-error-logger";
+import { RootErrorBoundary } from "@/components/root-error-boundary";
 import { siteConfig } from "@/config/site";
 import "@/styles/globals.css";
 
@@ -54,24 +56,27 @@ export default function RootLayout({
       className={`${figtree.variable} ${inter.variable} ${dmSerif.variable}`}
     >
       <body className="antialiased">
-        <ThemeProvider
-          attribute="class"
-          defaultTheme="system"
-          enableSystem
-          disableTransitionOnChange
-        >
-          <TooltipProvider delayDuration={300}>
-            {/* Outside WorkspaceProvider: the top bar, not the provider, binds the
-                active workspace into it, so there is no cycle between them. */}
-            <UserProvider>
-              <WorkspaceProvider>
-                {/* One-time repair of Status column labels (runs once per app load). */}
-                <StatusLabelMigration />
-                {children}
-              </WorkspaceProvider>
-            </UserProvider>
-          </TooltipProvider>
-        </ThemeProvider>
+        <GlobalErrorLogger />
+        <RootErrorBoundary>
+          <ThemeProvider
+            attribute="class"
+            defaultTheme="system"
+            enableSystem
+            disableTransitionOnChange
+          >
+            <TooltipProvider delayDuration={300}>
+              {/* Outside WorkspaceProvider: the top bar, not the provider, binds the
+                  active workspace into it, so there is no cycle between them. */}
+              <UserProvider>
+                <WorkspaceProvider>
+                  {/* One-time repair of Status column labels (runs once per app load). */}
+                  <StatusLabelMigration />
+                  {children}
+                </WorkspaceProvider>
+              </UserProvider>
+            </TooltipProvider>
+          </ThemeProvider>
+        </RootErrorBoundary>
       </body>
     </html>
   );

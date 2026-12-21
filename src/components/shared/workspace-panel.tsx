@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   ChevronDown,
@@ -35,7 +35,7 @@ import {
 import Link from "next/link";
 import { cn, toErrorMessage } from "@/lib/utils";
 import { usePersistedState } from "@/lib/storage";
-import { useWorkspace, type ContentItem, type WorkspaceEntry } from "@/lib/workspace-context";
+import { useWorkspace, type ContentItem } from "@/lib/workspace-context";
 import { useWorkspacePermission } from "@/lib/workspace-permissions";
 import {
   DropdownMenu,
@@ -51,8 +51,19 @@ import { ConfirmDialog } from "@/features/boards/engine/components/confirm-dialo
 import { renameBoard } from "@/features/boards/engine/actions/board-actions";
 import { BoardItemMenu } from "@/components/shared/board-item-menu";
 import { toast } from "sonner";
-import { AddNewMenu } from "@/components/shared/add-new-menu";
 import { MembersAccessModal } from "@/components/shared/members-access-modal";
+import { useRegionTreeContext } from "@/features/regions/region-tree-context";
+import { RegionActionDialog } from "@/features/regions/region-action-dialog";
+import { RegionSelector } from "@/components/shared/region-selector";
+import { WorkspaceSelector } from "@/components/shared/workspace-selector";
+import { sortContentByDate } from "@/features/sidebar/sort-content";
+import {
+  SIDEBAR_DIVIDER,
+  SIDEBAR_ICON,
+  SIDEBAR_MORE_BUTTON,
+  SIDEBAR_ROW,
+  SIDEBAR_ROW_ACTIVE,
+} from "@/components/shared/sidebar-tokens";
 
 function getInitials(name: string) {
   return name.charAt(0).toUpperCase();
@@ -76,52 +87,6 @@ function ItemIcon({ item, className }: { item: ContentItem; className?: string }
   return <Icon className={cn("size-4 shrink-0 text-muted-foreground", className)} aria-hidden="true" />;
 }
 
-interface WorkspaceRowActionsProps {
-  workspace: WorkspaceEntry;
-  isActive: boolean;
-  onRename: (workspace: WorkspaceEntry) => void;
-  onDelete: (workspace: WorkspaceEntry) => void;
-}
-
-function WorkspaceRowActions({ workspace, onRename, onDelete }: WorkspaceRowActionsProps) {
-  const { canManage } = useWorkspacePermission(workspace.id);
-  const [open, setOpen] = useState(false);
-
-  if (!canManage) return null;
-
-  return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        <button
-          className={cn(
-            "flex size-6 shrink-0 items-center justify-center rounded opacity-0 transition-opacity",
-            "hover:bg-accent text-muted-foreground",
-            "group-hover:opacity-100",
-          )}
-          onClick={(e) => e.stopPropagation()}
-          aria-label="Workspace options"
-        >
-          <MoreHorizontal className="size-3.5" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" side="right" className="w-44">
-        <DropdownMenuItem onSelect={() => onRename(workspace)}>
-          <Pencil className="mr-2 size-3.5" />
-          Rename
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onSelect={() => onDelete(workspace)}
-          className="text-destructive focus:text-destructive"
-        >
-          <Trash2 className="mr-2 size-3.5" />
-          Delete
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 export function WorkspacePanel() {
   const pathname = usePathname();
   // Widened to `string` so comparisons are not narrowed to a single literal by
@@ -130,8 +95,8 @@ export function WorkspacePanel() {
   const router = useRouter();
   const {
     workspaces,
-    activeWorkspaceId,
-    activeWorkspace,
+    activeWorkspaceId: selectedWorkspaceId,
+    activeWorkspace: selectedWorkspace,
     switchWorkspace,
     createWorkspace,
     renameWorkspace,
@@ -143,9 +108,11 @@ export function WorkspacePanel() {
     hasHydrated,
     renameBoardInState,
   } = useWorkspace();
+  const regionTree = useRegionTreeContext();
+  const activeWorkspaceId = regionTree.activeWorkspaceInRegion ? selectedWorkspaceId : null;
+  const activeWorkspace = regionTree.activeWorkspaceInRegion ? selectedWorkspace : null;
   const { canManage: canManageWorkspace } = useWorkspacePermission(activeWorkspaceId);
 
-  const [showDropdown, setShowDropdown] = useState(false);
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [showBrowse, setShowBrowse] = useState(false);
@@ -158,7 +125,6 @@ export function WorkspacePanel() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [workspaceToDelete, setWorkspaceToDelete] = useState<{ id: string; name: string } | null>(null);
-  const [searchQuery] = useState("");
 
   // Workspace "..." menu feature state (persisted to sessionStorage)
   const [showManage, setShowManage] = useState(false);
@@ -172,21 +138,6 @@ export function WorkspacePanel() {
   const [wsIcons, setWsIcons] = usePersistedState<Record<string, string>>("workspace-icons", {});
   const [foldersCollapsed, setFoldersCollapsed] = usePersistedState<boolean>("workspace-folders-collapsed", false);
   const [alphaSort, setAlphaSort] = usePersistedState<boolean>("workspace-sort-alpha", false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setShowDropdown(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  const filteredWorkspaces = workspaces.filter((w) =>
-    w.name.toLowerCase().includes(searchQuery.toLowerCase()),
-  );
 
   const [isCreating, setIsCreating] = useState(false);
 
@@ -204,7 +155,6 @@ export function WorkspacePanel() {
       console.log(`[workspace-panel] handleCreate succeeded`);
       setNewName("");
       setShowCreate(false);
-      setShowDropdown(false);
     } catch (err) {
       const message = toErrorMessage(err, "Failed to create workspace.");
       console.error(`[workspace-panel] handleCreate failed:`, err);
@@ -319,10 +269,17 @@ export function WorkspacePanel() {
     setFolderOpen((prev) => ({ ...prev, [folderId]: !prev[folderId] }));
   };
 
+  // Only the selected Region's workspaces may appear in the panel's lists.
+  const regionWorkspaces = workspaces.filter((ws) =>
+    regionTree.regionWorkspaceById.has(ws.id),
+  );
+
   const currentContent = activeWorkspace?.content ?? [];
-  const displayContent = alphaSort
-    ? [...currentContent].sort((a, b) => a.name.localeCompare(b.name))
-    : currentContent;
+  const displayContent = sortContentByDate(
+    alphaSort
+      ? [...currentContent].sort((a, b) => a.name.localeCompare(b.name))
+      : currentContent,
+  );
 
   if (!hasHydrated) {
     return (
@@ -346,7 +303,7 @@ export function WorkspacePanel() {
           <PanelRightOpen className="size-4" aria-hidden="true" />
         </button>
         <div className="flex flex-col gap-2">
-          {workspaces.map((ws) => (
+          {regionWorkspaces.map((ws) => (
             <button
               key={ws.id}
               onClick={() => switchWorkspace(ws.id)}
@@ -366,7 +323,7 @@ export function WorkspacePanel() {
   }
 
   return (
-    <aside className="flex w-72 shrink-0 flex-col border-r bg-background" aria-label="Workspace panel">
+    <aside className="flex h-full min-h-0 w-72 shrink-0 flex-col overflow-hidden border-r bg-background" aria-label="Workspace panel">
       {/* Header */}
       <div className="flex h-12 items-center justify-between border-b border-border px-3">
         <span className="text-sm font-semibold">Workspace</span>
@@ -479,7 +436,7 @@ export function WorkspacePanel() {
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 className="gap-2 rounded-sm"
-                onClick={() => { setShowCreate(true); setShowDropdown(false); setWorkspaceMenuOpen(false); }}
+                onClick={() => { setShowCreate(true); setWorkspaceMenuOpen(false); }}
               >
                 <Plus className="size-4" aria-hidden="true" />
                 Add new workspace
@@ -524,123 +481,10 @@ export function WorkspacePanel() {
         </div>
       </div>
 
-      {/* Workspace Switcher */}
-      <div className="border-b border-border px-3 py-2">
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <button
-              onClick={() => setShowDropdown(!showDropdown)}
-              className={cn(
-                "flex w-full items-center gap-2 px-2.5 py-1.5 text-sm transition-colors",
-                showDropdown ? "bg-accent" : "hover:bg-accent",
-              )}
-            >
-              <span
-                className="flex size-6 shrink-0 items-center justify-center rounded-md text-xs font-bold text-white"
-                style={{ backgroundColor: activeWorkspace?.color ?? "#f97316" }}
-              >
-                {activeWorkspace ? getInitials(activeWorkspace.name) : "?"}
-              </span>
-              <span className="flex-1 truncate text-left">
-                {activeWorkspace?.name ?? "No workspace"}
-              </span>
-              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            </button>
-          </div>
-          <AddNewMenu />
-        </div>
-
-        {/* Dropdown */}
-        {showDropdown && (
-          <div
-            ref={dropdownRef}
-            className="absolute left-0 z-[200] mt-1 w-64 rounded-lg border border-border bg-white dark:bg-popover text-foreground shadow-[0_4px_20px_rgba(0,0,0,0.15)]"
-          >
-            <div className="p-2">
-              <div className="relative">
-                <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-gray-400" aria-hidden="true" />
-                <input
-                  placeholder="Search for a workspace"
-                  className="h-8 w-full rounded-md border border-border bg-background pl-8 pr-2.5 text-xs outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-            </div>
-            <div className="px-2 pb-2">
-              <button
-                onClick={() => { setShowCreate(true); setShowDropdown(false); }}
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/15"
-              >
-                <span className="flex size-5 items-center justify-center rounded-md bg-green-500 text-xs font-bold text-white">
-                  N
-                </span>
-                New Workspace
-              </button>
-            </div>
-            <div className="mx-2 my-1 h-px bg-border" />
-            <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">My workspaces</div>
-            <div className="p-1">
-              {filteredWorkspaces.map((ws) => {
-                const isActive = ws.id === activeWorkspaceId;
-                return (
-                  <div
-                    key={ws.id}
-                    className={cn(
-                      "flex items-center gap-1 rounded-md px-2 py-1.5 text-sm",
-                      isActive ? "bg-blue-50 dark:bg-blue-500/15" : "hover:bg-accent",
-                    )}
-                  >
-                    <span
-                      className="flex size-5 shrink-0 items-center justify-center rounded-md text-[9px] font-bold text-white"
-                      style={{ backgroundColor: ws.color }}
-                    >
-                      {getInitials(ws.name)}
-                    </span>
-                    <button
-                      onClick={() => { switchWorkspace(ws.id); setShowDropdown(false); }}
-                      className="flex-1 truncate text-left"
-                    >
-                      {ws.name}
-                    </button>
-                    <WorkspaceRowActions
-                      workspace={ws}
-                      isActive={isActive}
-                      onRename={(workspace) => {
-                        setRenamingId(workspace.id);
-                        setRenameWsValue(workspace.name);
-                        setShowDropdown(false);
-                      }}
-                      onDelete={(workspace) => {
-                        setWorkspaceToDelete({ id: workspace.id, name: workspace.name });
-                        setDeleteConfirmOpen(true);
-                      }}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-            <div className="mx-2 my-1 h-px bg-border" />
-            <div className="p-1">
-              <div className="flex items-center justify-between rounded-md px-2 py-1.5 text-sm text-foreground hover:bg-accent">
-                <button
-                  type="button"
-                  onClick={() => { setShowCreate(true); setShowDropdown(false); }}
-                  className="flex items-center gap-2 cursor-pointer text-foreground"
-                >
-                  <Plus className="size-4" aria-hidden="true" />
-                  Add workspace
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setShowBrowse(true); setShowDropdown(false); }}
-                  className="flex items-center gap-2 cursor-pointer text-foreground"
-                >
-                  <LayoutGrid className="size-4" aria-hidden="true" />
-                  Browse all
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+      {/* Selectors — Region first, then its Workspaces, fixed at the top */}
+      <div className={cn("relative space-y-1 border-b px-3 py-2", SIDEBAR_DIVIDER)}>
+        <RegionSelector tree={regionTree} />
+        <WorkspaceSelector tree={regionTree} />
 
         {/* Browse all Modal */}
         {showBrowse && (
@@ -648,7 +492,7 @@ export function WorkspacePanel() {
             <div className="w-full max-w-sm rounded-lg border bg-background p-4 shadow-lg">
               <h3 className="text-sm font-semibold">Browse workspaces</h3>
               <ul className="mt-3 max-h-72 space-y-1 overflow-y-auto">
-                {workspaces.map((ws) => {
+                {regionWorkspaces.map((ws) => {
                   const isActive = ws.id === activeWorkspaceId;
                   return (
                     <li key={ws.id}>
@@ -721,80 +565,85 @@ export function WorkspacePanel() {
         )}
       </div>
 
-      {/* My Agents */}
-      <div className="border-t border-border px-3 py-2">
-        <button
-          onClick={() => setAgentsOpen(!agentsOpen)}
-          className="flex w-full items-center gap-2 py-1 text-sm font-medium hover:bg-accent rounded-md px-2"
-        >
-          {agentsOpen ? <ChevronDown className="size-4" aria-hidden="true" /> : <ChevronRight className="size-4" aria-hidden="true" />}
-          <Briefcase className="size-4" aria-hidden="true" />
-          <span>My agents</span>
-        </button>
-        {agentsOpen && (
-          <div className="mt-1 pl-8 pr-2 space-y-0.5">
-            {(activeWorkspace?.agents ?? []).length === 0 ? (
-              <p className="text-xs text-muted-foreground py-1">No agents yet</p>
-            ) : (
-              (activeWorkspace?.agents ?? []).map((agent) => (
-                <div key={agent.id} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent cursor-pointer">
-                  <Bot className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span className="flex-1 truncate">{agent.name}</span>
-                </div>
-              ))
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto border-t border-border">
-        <button
-          onClick={() => setContentOpen(!contentOpen)}
-          className="flex w-full items-center gap-2 py-2 px-3 text-sm font-medium hover:bg-accent"
-        >
-          {contentOpen ? <ChevronDown className="size-4" aria-hidden="true" /> : <ChevronRight className="size-4" aria-hidden="true" />}
-          <span>Content</span>
-        </button>
-
-        {contentOpen && (
-          <ul className="px-2 pb-2 space-y-0.5">
-            {/* Manage workspace (active) */}
-            <li>
-              <div
-                onClick={() => router.push("/workspace/manage")}
-                className={cn(
-                  "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm cursor-pointer transition-colors",
-                  pathname === "/workspace/manage"
-                    ? "bg-accent text-accent-foreground"
-                    : "hover:bg-accent",
-                )}
-              >
-                <Grid3X3 className="size-4 shrink-0" aria-hidden="true" />
-                <span className="flex-1 truncate font-medium">Manage workspace</span>
-              </div>
-              {/* Nested under Manage workspace: Compiled */}
-              {pathname === "/workspace/manage" && (
-                <ul className="ml-4 mt-0.5 space-y-0.5">
-                  <li>
-                    <div
-                      onClick={() => router.push("/workspace/manage/compiled")}
-                      className={cn(
-                        "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm cursor-pointer transition-colors",
-                        currentPath === "/workspace/manage/compiled"
-                          ? "bg-accent text-accent-foreground"
-                          : "hover:bg-accent",
-                      )}
-                    >
-                      <LayoutGrid className="size-3.5 shrink-0" aria-hidden="true" />
-                      <span className="flex-1 truncate">Compiled</span>
-                    </div>
+      {/* ONE scroll area: My agents + Content share a single scrollbar */}
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        {/* My Agents */}
+        <div className={cn("border-t px-2 py-2", SIDEBAR_DIVIDER)}>
+          <button
+            onClick={() => setAgentsOpen(!agentsOpen)}
+            className={SIDEBAR_ROW}
+          >
+            {agentsOpen ? <ChevronDown className={SIDEBAR_ICON} aria-hidden="true" /> : <ChevronRight className={SIDEBAR_ICON} aria-hidden="true" />}
+            <Briefcase className={cn(SIDEBAR_ICON, "text-muted-foreground")} aria-hidden="true" />
+            <span className="flex-1 truncate text-left text-sm font-medium">My agents</span>
+          </button>
+          {agentsOpen && (
+            <ul className="mt-1 space-y-0.5 pl-4">
+              {(activeWorkspace?.agents ?? []).length === 0 ? (
+                <li className="px-2 py-1 text-xs text-muted-foreground">No agents yet</li>
+              ) : (
+                (activeWorkspace?.agents ?? []).map((agent) => (
+                  <li key={agent.id}>
+                    <button type="button" className={SIDEBAR_ROW}>
+                      <Bot className={cn(SIDEBAR_ICON, "text-muted-foreground")} aria-hidden="true" />
+                      <span className="flex-1 truncate text-left">{agent.name}</span>
+                    </button>
                   </li>
-                </ul>
+                ))
               )}
-            </li>
+            </ul>
+          )}
+        </div>
 
-            {/* Content items */}
+        {/* Content — hidden when the selected Region has no workspace */}
+        {regionTree.activeWorkspaceInRegion && (
+        <div className={cn("border-t px-2 py-2", SIDEBAR_DIVIDER)}>
+          <button
+            onClick={() => setContentOpen(!contentOpen)}
+            className={SIDEBAR_ROW}
+          >
+            {contentOpen ? <ChevronDown className={SIDEBAR_ICON} aria-hidden="true" /> : <ChevronRight className={SIDEBAR_ICON} aria-hidden="true" />}
+            <span className="flex-1 truncate text-left text-sm font-medium">Content</span>
+          </button>
+
+          {contentOpen && (
+            <ul className="mt-1 space-y-0.5">
+              {/* Manage workspace — boards (months) sit indented under it, sorted by date */}
+              <li>
+                <div
+                  onClick={() => router.push("/workspace/manage")}
+                  className={cn(
+                    "flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-sm transition-colors",
+                    pathname === "/workspace/manage" ? SIDEBAR_ROW_ACTIVE : "hover:bg-accent",
+                  )}
+                >
+                  <Grid3X3 className={cn(SIDEBAR_ICON, "text-muted-foreground")} aria-hidden="true" />
+                  <span className="flex-1 truncate font-medium">Manage workspace</span>
+                </div>
+                {pathname === "/workspace/manage" && (
+                  <ul className="mt-0.5 space-y-0.5 pl-4">
+                    <li>
+                      <div
+                        onClick={() => router.push("/workspace/manage/compiled")}
+                        className={cn(
+                          "flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-sm transition-colors",
+                          currentPath === "/workspace/manage/compiled"
+                            ? SIDEBAR_ROW_ACTIVE
+                            : "hover:bg-accent",
+                        )}
+                      >
+                        <LayoutGrid className={cn(SIDEBAR_ICON, "text-muted-foreground")} aria-hidden="true" />
+                        <span className="flex-1 truncate">Compiled</span>
+                      </div>
+                    </li>
+                  </ul>
+                )}
+              </li>
+            </ul>
+          )}
+
+          {contentOpen && (
+            <ul className="space-y-0.5 pl-4">
             {displayContent.map((item) => {
               const isFolder = item.type === "folder";
               const isOpen = foldersCollapsed ? false : folderOpen[item.id];
@@ -820,26 +669,24 @@ export function WorkspacePanel() {
                         }
                       }}
                       className={cn(
-                        "group flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors cursor-pointer",
-                        isBoardActive
-                          ? "bg-accent text-accent-foreground"
-                          : "hover:bg-accent",
+                        "group flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-sm transition-colors",
+                        isBoardActive ? SIDEBAR_ROW_ACTIVE : "hover:bg-accent",
                       )}
                     >
                     {isFolder ? (
                       <button
                         onClick={(e) => { e.stopPropagation(); toggleFolder(item.id); }}
-                        className="flex size-5 items-center justify-center rounded hover:bg-accent"
+                        className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent"
                         aria-label={isOpen ? "Collapse folder" : "Expand folder"}
                       >
                         {isOpen ? (
-                          <ChevronDown className="size-3.5" aria-hidden="true" />
+                          <ChevronDown className={SIDEBAR_ICON} aria-hidden="true" />
                         ) : (
-                          <ChevronRight className="size-3.5" aria-hidden="true" />
+                          <ChevronRight className={SIDEBAR_ICON} aria-hidden="true" />
                         )}
                       </button>
                     ) : (
-                      <span className="w-5" />
+                      <span className="size-6 shrink-0" aria-hidden="true" />
                     )}
                     {isRenaming ? (
                       <input
@@ -886,10 +733,8 @@ export function WorkspacePanel() {
                                   }
                                 }}
                               className={cn(
-                                "group flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors cursor-pointer",
-                                isChildBoardActive
-                                  ? "bg-accent text-accent-foreground"
-                                  : "hover:bg-accent",
+                                "group flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-sm transition-colors",
+                                isChildBoardActive ? SIDEBAR_ROW_ACTIVE : "hover:bg-accent",
                               )}
                             >
                               <ItemIcon item={child} className={isChildBoardActive ? "text-accent-foreground" : undefined} />
@@ -902,7 +747,7 @@ export function WorkspacePanel() {
                                     updateBoardFavorite(child.id, newFav);
                                   }}
                                   className={cn(
-                                    "flex size-5 items-center justify-center rounded hover:bg-accent opacity-0 group-hover:opacity-100",
+                                    SIDEBAR_MORE_BUTTON,
                                     child.isFavorite ? "text-yellow-500" : "text-muted-foreground",
                                   )}
                                   aria-label={child.isFavorite ? "Unfavorite" : "Favorite"}
@@ -922,16 +767,26 @@ export function WorkspacePanel() {
                 </li>
               );
             })}
-            {/* Build Vibe app pinned at bottom */}
-            <li>
-              <div className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent cursor-pointer">
-                <Heart className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="flex-1 truncate">Build Vibe app</span>
-              </div>
-            </li>
-          </ul>
+              {/* Build Vibe app pinned at bottom */}
+              <li>
+                <div className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-sm transition-colors hover:bg-accent">
+                  <Heart className={cn(SIDEBAR_ICON, "text-muted-foreground")} aria-hidden="true" />
+                  <span className="flex-1 truncate">Build Vibe app</span>
+                </div>
+              </li>
+            </ul>
+          )}
+        </div>
         )}
       </div>
+
+      {/* Region action modal: create / rename / archive / delete / bulk move */}
+      <RegionActionDialog
+        request={regionTree.dialog}
+        busy={regionTree.dialogBusy}
+        onCancel={regionTree.closeDialog}
+        onConfirm={(value) => void regionTree.confirmDialog(value)}
+      />
 
       {/* Rename modal */}
       {renamingId && currentContent.find((i) => i.id === renamingId)?.type !== "folder" && (

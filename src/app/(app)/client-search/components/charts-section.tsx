@@ -36,6 +36,10 @@ const CHART_COLORS = [
   "#6366f1",
 ];
 
+function formatLegendValue(value: string) {
+  return <span className="text-muted-foreground">{value}</span>;
+}
+
 function getStatusColor(status: string): string {
   const lower = status.toLowerCase();
   if (lower.includes("done") || lower.includes("complete") || lower.includes("deliver")) return "#22c55e";
@@ -144,7 +148,7 @@ export function ChartsSection({ rows }: ChartsSectionProps) {
                   />
                   <Legend
                     wrapperStyle={{ fontSize: 11 }}
-                    formatter={(value: string) => <span className="text-muted-foreground">{value}</span>}
+                    formatter={formatLegendValue}
                   />
                 </PieChart>
               </ResponsiveContainer>

@@ -2617,7 +2617,7 @@ const flatRecords = useMemo(
                         style={{ width: 10, minWidth: 10 }}
                         aria-label={`Expand ${column.label}`}
                       >
-                        <span className="text-[9px] font-bold text-muted-foreground">â‡„</span>
+<span className="text-[9px] font-bold text-muted-foreground">⇄</span>
                       </button>
                     );
                   }

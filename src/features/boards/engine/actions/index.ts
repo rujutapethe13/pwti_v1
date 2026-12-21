@@ -77,7 +77,6 @@ export {
 
 export {
   createWorkspaceInDb,
-  createOrganizationInDb,
   renameWorkspaceInDb,
   deleteWorkspaceInDb,
   purgeDeletedWorkspaces,

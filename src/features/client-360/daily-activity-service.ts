@@ -5,6 +5,7 @@ export type ActivityTaskRow = any;
 
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { getUserOrganizationId } from "@/lib/organization";
+import { resolveAccessibleBoardScope } from "@/lib/workspace-scope-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ActivityData, ActivityMode, Client360DailyActivity } from "./types";
 
@@ -20,9 +21,12 @@ export async function fetchActivity(options: {
   const supabase = await createServiceClient();
   const sessionClient = await createClient();
   const { data: { user } } = await sessionClient.auth.getUser();
+  const { workspaceIds, boardIds } = await resolveAccessibleBoardScope();
   const { data, error } = await supabase.rpc("get_activity_items", {
     p_mode: mode,
     p_day: selectedDate,
+    p_workspace_ids: workspaceIds,
+    p_board_ids: boardIds,
     p_only_mine: options.onlyMine ?? false,
     p_user_id: user?.id ?? null,
   });
@@ -234,6 +238,7 @@ export async function fetchClient360DailyActivity(
   }
 
   const supabase = await createServiceClient();
+  const { boardIds } = await resolveAccessibleBoardScope();
 
   // Ensure the materialized snapshot is fresh before querying it.
   await checkAndRefreshSnapshotIfNeeded(supabase);
@@ -242,6 +247,7 @@ export async function fetchClient360DailyActivity(
     .from("client_360_daily_snapshot")
     .select("job_date, client_id, volume, board_id, record_id")
     .eq("organization_id", organizationId)
+    .in("board_id", boardIds)
     .gte("job_date", startStr)
     .lte("job_date", endStr);
 
@@ -647,6 +653,13 @@ export async function fetchActivityTasks(options: {
 
   const supabase = await createServiceClient();
   await checkAndRefreshSnapshotIfNeeded(supabase);
+  const accessibleScope = await resolveAccessibleBoardScope();
+  const workspaceIds = options.workspaceIds
+    ? options.workspaceIds.filter((id) => accessibleScope.workspaceIds.includes(id))
+    : accessibleScope.workspaceIds;
+  const boardIds = options.boardIds
+    ? options.boardIds.filter((id) => accessibleScope.boardIds.includes(id))
+    : accessibleScope.boardIds;
 
   let currentUserId: string | null = null;
   let currentUserEmail: string | null = null;
@@ -689,15 +702,12 @@ export async function fetchActivityTasks(options: {
   const workspaces = wsRes.data ?? [];
   const wsMap = new Map(workspaces.map((w) => [String(w.id), String(w.name)]));
 
-  const allBoards = (boardsRes.data ?? []).filter((b) => {
-    if (options.workspaceIds?.length && !options.workspaceIds.includes(String(b.workspace_id))) {
-      return false;
-    }
-    if (options.boardIds?.length && !options.boardIds.includes(String(b.id))) {
-      return false;
-    }
-    return true;
-  });
+  const allowedWorkspaceIds = new Set(workspaceIds);
+  const allowedBoardIds = new Set(boardIds);
+  const allBoards = (boardsRes.data ?? []).filter((b) =>
+    allowedWorkspaceIds.has(String(b.workspace_id)) &&
+    allowedBoardIds.has(String(b.id)),
+  );
   const boardMap = new Map(allBoards.map((b) => [String(b.id), b]));
   const groupMap = new Map((groupsRes.data ?? []).map((g) => [String(g.id), String(g.name)]));
 
@@ -733,8 +743,8 @@ export async function fetchActivityTasks(options: {
   }
 
   // Discover columns per board (ranking by populated count when duplicate column names exist)
-  const boardIds = allBoards.map((b) => String(b.id));
-  if (boardIds.length === 0) {
+  const allBoardIds = allBoards.map((b) => String(b.id));
+  if (allBoardIds.length === 0) {
     return {
       selectedDate: selectedDateStr,
       today: todayIST,
@@ -775,7 +785,7 @@ export async function fetchActivityTasks(options: {
     const { data: recPage } = await supabase
       .from("records")
       .select("id, title, board_id, workspace_id, group_id, status, archived_at, created_at, due_date")
-      .in("board_id", boardIds)
+      .in("board_id", allBoardIds)
       .eq("status", "active")
       .is("archived_at", null)
       .range(offset, offset + 999);
@@ -818,7 +828,7 @@ export async function fetchActivityTasks(options: {
 
   // Fetch all cell_values for candidate columns on these boards (handling PostgREST 1000-row cap)
   const candidateColIds: string[] = [];
-  for (const bId of boardIds) {
+  for (const bId of allBoardIds) {
     for (const c of colsByBoard.get(bId) ?? []) {
       if (
         DUE_COL_NAMES.has(c.normLabel) ||

@@ -368,10 +368,11 @@ export const DUE_LIST_DEFAULT_CONFIG: DueListConfig = {
 
 export const DueListContent = memo(function DueListContent(props: RoleWidgetProps) {
   const cfg = { ...DUE_LIST_DEFAULT_CONFIG, ...(props.config as unknown as Partial<DueListConfig>) };
+  const { roles, cellValues, statusBuckets, onMapColumn } = props;
   const working = useWorkingRecords(props);
 
   const rows = useMemo(() => {
-    if (!props.roles.dueDate) return [];
+    if (!roles.dueDate) return [];
 
     const today = startOfDay(new Date());
     const horizon = new Date(today);
@@ -379,9 +380,9 @@ export const DueListContent = memo(function DueListContent(props: RoleWidgetProp
 
     const out: Array<{ id: string; title: string; due: Date; overdue: boolean }> = [];
     for (const r of working) {
-      const due = parseFlexibleDate(readRoleCell(r, props.roles.dueDate, props.cellValues));
+      const due = parseFlexibleDate(readRoleCell(r, roles.dueDate, cellValues));
       if (!due) continue;
-      const overdue = isRecordOverdue(r, props.roles, props.cellValues, props.statusBuckets);
+      const overdue = isRecordOverdue(r, roles, cellValues, statusBuckets);
       const isUpcoming = !overdue && due >= today && due <= horizon;
       if (cfg.mode === "overdue" && !overdue) continue;
       if (cfg.mode === "upcoming" && !isUpcoming) continue;
@@ -396,14 +397,14 @@ export const DueListContent = memo(function DueListContent(props: RoleWidgetProp
     cfg.mode,
     cfg.daysAhead,
     cfg.limit,
-    props.roles,
-    props.roles.itemName,
-    props.cellValues,
-    props.statusBuckets,
+    roles,
+    roles.itemName,
+    cellValues,
+    statusBuckets,
   ]);
 
-  if (!props.roles.dueDate) {
-    return <MapColumnPrompt roleLabel="Due date" onMapColumn={() => props.onMapColumn("dueDate")} />;
+  if (!roles.dueDate) {
+    return <MapColumnPrompt roleLabel="Due date" onMapColumn={() => onMapColumn("dueDate")} />;
   }
 
   if (rows.length === 0) {

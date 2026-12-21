@@ -113,6 +113,7 @@ export function EngineBoardPage({ data }: EngineBoardPageProps) {
   const [cellMetadata, setCellMetadata] = useState<Map<string, CellChangeMetadata>>(new Map(initialCellMetadata ?? []));
   const [boardViews, setBoardViews] = useState<BoardView[]>(views);
   const [activeViewId, setActiveViewId] = useState<string>(views[0]?.id ?? "");
+  const [backupRenderedViewId, setBackupRenderedViewId] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importWizardOpen, setImportWizardOpen] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -214,6 +215,36 @@ export function EngineBoardPage({ data }: EngineBoardPageProps) {
       setActiveViewId(requestedViewId);
     }
   }, [board.id, boardViews]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("backupCapture") !== "1" || !activeViewId) return;
+    setBackupRenderedViewId("");
+    let secondFrame = 0;
+    const frame = window.requestAnimationFrame(() => {
+      secondFrame = window.requestAnimationFrame(() => setBackupRenderedViewId(activeViewId));
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      if (secondFrame) window.cancelAnimationFrame(secondFrame);
+    };
+  }, [activeViewId]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (
+      params.get("backupCapture") !== "1"
+      || !activeViewId
+      || backupRenderedViewId !== activeViewId
+    ) return;
+    const viewType = boardViews.find((view) => view.id === activeViewId)?.type ?? "";
+    window.parent.postMessage({
+      type: "powerweave:backup-view-ready",
+      boardId: board.id,
+      viewId: activeViewId,
+      viewType,
+    }, window.location.origin);
+  }, [activeViewId, backupRenderedViewId, board.id, boardViews]);
 
   // The pinned title column header label. Stored on the board itself, never
   // derived from `columns[0]`.
@@ -2019,8 +2050,12 @@ setImporting(true);
           )}
           <div
             data-backup-capture-root
+            data-backup-board-id={board.id}
             data-backup-view-id={activeViewId}
-            data-backup-view-ready={boardViews.some((view) => view.id === activeViewId) ? "true" : "false"}
+            data-backup-view-type={boardViews.find((view) => view.id === activeViewId)?.type ?? ""}
+            data-backup-view-ready={
+              backupRenderedViewId === activeViewId && boardViews.some((view) => view.id === activeViewId) ? "true" : "false"
+            }
           >
             <ViewEngine
               boardData={boardData}

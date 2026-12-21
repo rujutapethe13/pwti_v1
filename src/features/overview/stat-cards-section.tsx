@@ -191,7 +191,7 @@ interface StatCardsSectionProps {
  * Fetches `/api/overview/stats` for the selected range and owns its own loading,
  * empty and error states, so a failure in this section is reported here and does
  * not take the rest of the page down with it. Values come only from the database;
- * nothing is substituted when a metric is missing â€” a card that cannot be
+* nothing is substituted when a metric is missing — a card that cannot be
  * measured says so instead of showing a number.
  *
  * When the selected window is empty but the workspace holds data elsewhere, the
@@ -267,7 +267,7 @@ export function StatCardsSection({
           unavailable: false,
           value: formatCount(resolvedSummary.busiestClient.count),
           detail: resolvedSummary.busiestClient.name,
-          caption: `Most jobs received by one client Â· ${resolvedSummary.busiestClient.name}`,
+          caption: `Most jobs received by one client · ${resolvedSummary.busiestClient.name}`,
           trend: buildCountTrend(
             resolvedSummary.busiestClient.count,
             resolvedSummary.busiestClient.priorCount,
@@ -418,4 +418,3 @@ export function StatCardsSection({
     </div>
   );
 }
-

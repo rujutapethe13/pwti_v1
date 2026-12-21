@@ -9,21 +9,16 @@ import { createServiceClient } from "@/lib/supabase/server";
  * - Every board is open by default: all workspace members can view it.
  * - A board with `is_restricted = true` requires an explicit grant
  *   (board_access_overrides, access = 'granted') for non-admin users.
- * - The workspace owner (OWNER_EMAIL = rujutapethe@gmail.com) always
- *   has full access to every board in every workspace.
+ * - Super admins have access across Regions; workspace and Region
+ *   administrators are scoped to their assigned workspace or Region.
  * - Admin rights are configurable via the `board_admins` table so they
  *   can be transferred or extended without a code change.
  * ────────────────────────────────────────────────────────────
  */
 
 /**
- * The workspace owner / admin who always has full access to every board
- * and is the only one (besides other admins) who can manage restrictions.
- *
- * Configured via the OWNER_EMAIL environment variable (defaults to the
- * original value for backward compatibility). To extend admin rights to
- * additional people, insert rows into `board_admins` with role = 'admin'
- * (or 'owner' to transfer ownership).
+ * Check whether the user is a super admin. Email addresses are not used as
+ * authorization grants; Region access is controlled by the database role.
  */
 export const OWNER_EMAIL = (process.env.OWNER_EMAIL || "rujutapethe@gmail.com").toLowerCase();
 
@@ -63,41 +58,63 @@ export async function resolveUserByEmail(email: string): Promise<string | null> 
  */
 export async function isOwner(userId: string): Promise<boolean> {
   const svc = await createServiceClient();
-  const { data, error } = await svc
-    .from("auth.users")
-    .select("email")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (!error && data?.email) {
-    return data.email.toLowerCase() === OWNER_EMAIL.toLowerCase();
+  const { data, error } = await svc.rpc("is_super_admin_user", {
+    p_user_id: userId,
+  });
+  if (error) {
+    console.error("[board-access] is_super_admin_user lookup failed:", error.message);
+    return false;
   }
-
-  const profileRes = await svc
-    .from("profiles")
-    .select("email")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (!profileRes.error && profileRes.data?.email) {
-    return String(profileRes.data.email).toLowerCase() === OWNER_EMAIL.toLowerCase();
-  }
-
-  return false;
+  return data === true;
 }
 
 /**
  * Check whether the given user is an owner or admin for the given workspace.
- * Reads the `board_admins` table (configurable) plus the hardcoded owner check.
+ * Reads Region, workspace, and board-level administration grants.
  *
  * This is the single source of truth for "can this person manage boards /
  * access requests / restrictions?"
  */
 export async function canManageWorkspace(userId: string, workspaceId: string): Promise<boolean> {
-  // Fast path: owner always has full access
   if (await isOwner(userId)) return true;
 
   const svc = await createServiceClient();
+  const { data: workspace, error: workspaceError } = await svc
+    .from("workspaces")
+    .select("owner_id, region_id")
+    .eq("id", workspaceId)
+    .maybeSingle();
+  if (workspaceError || !workspace) {
+    if (workspaceError) console.error("[board-access] workspace lookup failed:", workspaceError.message);
+    return false;
+  }
+  if (workspace.owner_id === userId) return true;
+
+  const { data: regionAdmin, error: regionError } = await svc
+    .from("region_members")
+    .select("user_id")
+    .eq("region_id", workspace.region_id)
+    .eq("user_id", userId)
+    .eq("role", "admin")
+    .maybeSingle();
+  if (regionError && regionError.code !== "42P01") {
+    console.error("[board-access] region admin lookup failed:", regionError.message);
+    return false;
+  }
+  if (regionAdmin) return true;
+
+  const { data: workspaceMember, error: memberError } = await svc
+    .from("workspace_members")
+    .select("role, is_owner")
+    .eq("workspace_id", workspaceId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (memberError) {
+    console.error("[board-access] workspace member lookup failed:", memberError.message);
+    return false;
+  }
+  if (workspaceMember?.is_owner || workspaceMember?.role === "admin") return true;
+
   const { data, error } = await svc
     .from("board_admins")
     .select("role")

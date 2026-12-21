@@ -27,9 +27,38 @@ export async function POST(
   }
 
   const { id: boardId } = await params;
+  const svc = await createServiceClient();
+  const { data: board, error: boardLookupError } = await svc
+    .from("boards")
+    .select("workspace_id")
+    .eq("id", boardId)
+    .maybeSingle();
+  if (boardLookupError || !board) {
+    return NextResponse.json(
+      { success: false, error: "Board not found", details: null },
+      { status: 404 },
+    );
+  }
+
+  const { data: canViewWorkspace, error: workspaceAccessError } = await supabase.rpc(
+    "can_view_workspace",
+    { p_workspace_id: board.workspace_id },
+  );
+  if (workspaceAccessError || canViewWorkspace !== true) {
+    return NextResponse.json(
+      { success: false, error: "Board not found", details: null },
+      { status: 404 },
+    );
+  }
 
   // ── Only restricted boards accept access requests ──────────────────
   const restricted = await isBoardRestricted(boardId);
+  if (restricted === null) {
+    return NextResponse.json(
+      { success: false, error: "Could not verify board access settings", details: null },
+      { status: 500 },
+    );
+  }
   if (!restricted) {
     return NextResponse.json(
       { success: false, error: "Board is open — no access request needed" },
@@ -43,8 +72,6 @@ export async function POST(
     (user.user_metadata?.name as string | undefined) ||
     userEmail.split("@")[0] ||
     "Unknown user";
-
-  const svc = await createServiceClient();
 
   try {
     // ── Check for an existing request (pending or approved) ─────────────

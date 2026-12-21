@@ -424,7 +424,7 @@ export function RelationshipClient360({
     }
     const boardsContributing = Array.from(byBoard.values()).sort((a, b) => b.jobCount - a.jobCount || a.boardName.localeCompare(b.boardName));
     return { ...result, boardsContributing };
-  }, [selectedClientId, selectedClientName, (clientData as ClientProfileExt).allJobs, (clientData as ClientProfileExt).aliases, selectedBoardIds, hasValidClient]);
+  }, [selectedClientId, selectedClientName, clientData, selectedBoardIds, hasValidClient]);
 
   const { jobCount: unifiedJobCount, totalSkus: unifiedTotalSkus, boardsContributing: unifiedBoardsContributing } = unifiedJobs;
 

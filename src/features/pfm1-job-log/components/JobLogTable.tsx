@@ -24,6 +24,19 @@ type SortDirection = "asc" | "desc";
 
 const PAGE_SIZE = 20;
 
+interface SortIconProps {
+  field: SortField;
+  sortField: SortField;
+  sortDirection: SortDirection;
+}
+
+function SortIcon({ field, sortField, sortDirection }: SortIconProps) {
+  if (sortField !== field) return <ArrowUpDown className="size-3.5 opacity-40" />;
+  return sortDirection === "asc"
+    ? <ArrowUp className="size-3.5" />
+    : <ArrowDown className="size-3.5" />;
+}
+
 export function JobLogTable({ rows, pageSize = PAGE_SIZE }: JobLogTableProps) {
   const [sortField, setSortField] = useState<SortField>("received");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
@@ -60,13 +73,6 @@ export function JobLogTable({ rows, pageSize = PAGE_SIZE }: JobLogTableProps) {
     setPage(0);
   };
 
-  const SortIcon = ({ field }: { field: SortField }) => {
-    if (sortField !== field) return <ArrowUpDown className="size-3.5 opacity-40" />;
-    return sortDirection === "asc"
-      ? <ArrowUp className="size-3.5" />
-      : <ArrowDown className="size-3.5" />;
-  };
-
   return (
     <div className="space-y-3">
       <div className="overflow-x-auto rounded-lg border">
@@ -79,7 +85,7 @@ export function JobLogTable({ rows, pageSize = PAGE_SIZE }: JobLogTableProps) {
                   onClick={() => handleSort("client")}
                   className="flex items-center gap-1 font-medium text-muted-foreground hover:text-foreground"
                 >
-                  Client <SortIcon field="client" />
+                  Client <SortIcon field="client" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
               <TableHead>
@@ -87,7 +93,7 @@ export function JobLogTable({ rows, pageSize = PAGE_SIZE }: JobLogTableProps) {
                   onClick={() => handleSort("jobType")}
                   className="flex items-center gap-1 font-medium text-muted-foreground hover:text-foreground"
                 >
-                  Job Type <SortIcon field="jobType" />
+                  Job Type <SortIcon field="jobType" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
               <TableHead>
@@ -95,7 +101,7 @@ export function JobLogTable({ rows, pageSize = PAGE_SIZE }: JobLogTableProps) {
                   onClick={() => handleSort("batch")}
                   className="flex items-center gap-1 font-medium text-muted-foreground hover:text-foreground"
                 >
-                  Batch <SortIcon field="batch" />
+                  Batch <SortIcon field="batch" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
               <TableHead>
@@ -103,7 +109,7 @@ export function JobLogTable({ rows, pageSize = PAGE_SIZE }: JobLogTableProps) {
                   onClick={() => handleSort("received")}
                   className="flex items-center gap-1 font-medium text-muted-foreground hover:text-foreground"
                 >
-                  Received <SortIcon field="received" />
+                  Received <SortIcon field="received" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
               <TableHead>
@@ -111,7 +117,7 @@ export function JobLogTable({ rows, pageSize = PAGE_SIZE }: JobLogTableProps) {
                   onClick={() => handleSort("uploaded")}
                   className="flex items-center gap-1 font-medium text-muted-foreground hover:text-foreground"
                 >
-                  Uploaded <SortIcon field="uploaded" />
+                  Uploaded <SortIcon field="uploaded" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
               <TableHead>
@@ -119,7 +125,7 @@ export function JobLogTable({ rows, pageSize = PAGE_SIZE }: JobLogTableProps) {
                   onClick={() => handleSort("skus")}
                   className="flex items-center gap-1 font-medium text-muted-foreground hover:text-foreground"
                 >
-                  SKUs <SortIcon field="skus" />
+                  SKUs <SortIcon field="skus" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
               <TableHead className="min-w-[160px]">Comment</TableHead>
@@ -128,7 +134,7 @@ export function JobLogTable({ rows, pageSize = PAGE_SIZE }: JobLogTableProps) {
                   onClick={() => handleSort("status")}
                   className="flex items-center gap-1 font-medium text-muted-foreground hover:text-foreground"
                 >
-                  Status <SortIcon field="status" />
+                  Status <SortIcon field="status" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
             </TableRow>

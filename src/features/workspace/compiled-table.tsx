@@ -46,6 +46,21 @@ const MOCK_ROWS: CompiledRow[] = [
   { id: "5", name: "Budget Tracker", type: "Dashboard", status: "Active", lastModified: "2026-08-22", board: "Finance" },
 ];
 
+interface SortIconProps {
+  field: keyof CompiledRow;
+  sortField: keyof CompiledRow;
+  sortDir: "asc" | "desc";
+}
+
+function SortIcon({ field, sortField, sortDir }: SortIconProps) {
+  if (sortField !== field) return <ArrowUpDown className="ml-1 inline size-3 opacity-40" aria-hidden="true" />;
+  return sortDir === "asc" ? (
+    <ArrowUp className="ml-1 inline size-3" aria-hidden="true" />
+  ) : (
+    <ArrowDown className="ml-1 inline size-3" aria-hidden="true" />
+  );
+}
+
 export function CompiledTable() {
   const { activeWorkspace } = useWorkspace();
   const [search, setSearch] = useState("");
@@ -68,15 +83,6 @@ export function CompiledTable() {
   const handleSort = (field: keyof CompiledRow) => {
     if (sortField === field) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     else { setSortField(field); setSortDir("asc"); }
-  };
-
-  const SortIcon = ({ field }: { field: keyof CompiledRow }) => {
-    if (sortField !== field) return <ArrowUpDown className="ml-1 inline size-3 opacity-40" aria-hidden="true" />;
-    return sortDir === "asc" ? (
-      <ArrowUp className="ml-1 inline size-3" aria-hidden="true" />
-    ) : (
-      <ArrowDown className="ml-1 inline size-3" aria-hidden="true" />
-    );
   };
 
   return (
@@ -103,27 +109,27 @@ export function CompiledTable() {
             <TableRow className="hover:bg-transparent">
               <TableHead>
                 <button onClick={() => handleSort("name")} className="flex items-center font-medium">
-                  Name <SortIcon field="name" />
+                  Name <SortIcon field="name" sortField={sortField} sortDir={sortDir} />
                 </button>
               </TableHead>
               <TableHead>
                 <button onClick={() => handleSort("type")} className="flex items-center font-medium">
-                  Type <SortIcon field="type" />
+                  Type <SortIcon field="type" sortField={sortField} sortDir={sortDir} />
                 </button>
               </TableHead>
               <TableHead>
                 <button onClick={() => handleSort("status")} className="flex items-center font-medium">
-                  Status <SortIcon field="status" />
+                  Status <SortIcon field="status" sortField={sortField} sortDir={sortDir} />
                 </button>
               </TableHead>
               <TableHead>
                 <button onClick={() => handleSort("board")} className="flex items-center font-medium">
-                  Board <SortIcon field="board" />
+                  Board <SortIcon field="board" sortField={sortField} sortDir={sortDir} />
                 </button>
               </TableHead>
               <TableHead>
                 <button onClick={() => handleSort("lastModified")} className="flex items-center font-medium">
-                  Last Modified <SortIcon field="lastModified" />
+                  Last Modified <SortIcon field="lastModified" sortField={sortField} sortDir={sortDir} />
                 </button>
               </TableHead>
               <TableHead className="w-[40px]" />

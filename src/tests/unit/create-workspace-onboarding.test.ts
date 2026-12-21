@@ -9,27 +9,15 @@ vi.mock("next/headers", () => ({
   }),
 }));
 
-const { mockServerClient, mockServiceClient, workspaceInsertSpy, rpcSpy, getUserSpy } =
+const { mockServerClient, mockServiceClient, boardInsertSpy, rpcSpy, getUserSpy } =
   vi.hoisted(() => {
-    const workspaceSingle = vi.fn().mockResolvedValue({
-      data: {
-        id: "ws-test",
-        name: "Test Workspace",
-        description: "",
-        organization_id: "org-test",
-        created_by: null,
-      },
-      error: null,
+    const boardSingle = vi.fn().mockResolvedValue({ data: { id: "board-test" }, error: null });
+    const boardInsert = vi.fn().mockReturnValue({
+      select: () => ({ single: boardSingle }),
     });
-
-    const workspaceInsert = vi.fn().mockReturnValue({
-      select: () => ({ single: workspaceSingle }),
-    });
-
-    const boardInsert = vi.fn().mockResolvedValue({ error: null });
 
     const getUser = vi.fn();
-    const rpc = vi.fn();
+    const rpc = vi.fn().mockResolvedValue({ data: "ws-test", error: null });
 
     const serverClient = {
       from: vi.fn(() => ({})),
@@ -39,7 +27,6 @@ const { mockServerClient, mockServiceClient, workspaceInsertSpy, rpcSpy, getUser
 
     const serviceClient = {
       from: vi.fn((table: string) => {
-        if (table === "workspaces") return { insert: workspaceInsert };
         if (table === "boards") return { insert: boardInsert };
         return {};
       }),
@@ -48,7 +35,7 @@ const { mockServerClient, mockServiceClient, workspaceInsertSpy, rpcSpy, getUser
     return {
       mockServerClient: serverClient,
       mockServiceClient: serviceClient,
-      workspaceInsertSpy: workspaceInsert,
+      boardInsertSpy: boardInsert,
       rpcSpy: rpc,
       getUserSpy: getUser,
     };
@@ -63,68 +50,67 @@ const { createWorkspaceInDb } = await import(
   "@/features/boards/engine/actions/workspace-actions"
 );
 
-describe("createWorkspaceInDb — onboarding", () => {
+describe("createWorkspaceInDb", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getUserSpy.mockResolvedValue({
       data: { user: { id: "user-real-123" } },
+      error: null,
     });
-    rpcSpy.mockResolvedValue({ error: null });
+    rpcSpy.mockResolvedValue({ data: "ws-test", error: null });
   });
 
-  it("creates workspace with correct fields", async () => {
+  it("creates a workspace through the authorized Region RPC and creates its starter board", async () => {
     await createWorkspaceInDb("Test Workspace", "org-test");
 
-    expect(workspaceInsertSpy).toHaveBeenCalledWith(
+    expect(rpcSpy).toHaveBeenCalledWith("create_workspace_in_region", {
+      p_name: "Test Workspace",
+      p_region_id: "region-default",
+      p_organization_id: "org-test",
+      p_parent_workspace_id: null,
+    });
+    expect(boardInsertSpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        name: "Test Workspace",
+        name: "Manage workspace",
         organization_id: "org-test",
-        status: "active",
-        created_by: "user-real-123",
+        workspace_id: "ws-test",
       }),
     );
   });
 
-  it("calls onboard_workspace_owner via the server client (preserves user session)", async () => {
-    await createWorkspaceInDb("Test Workspace", "org-test");
-
-    expect(rpcSpy).toHaveBeenCalledWith("onboard_workspace_owner", {
-      p_workspace_id: expect.any(String),
-    });
-  });
-
-  it("skips onboarding when no user is authenticated", async () => {
-    getUserSpy.mockResolvedValue({ data: { user: null } });
-
-    const consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-
-    await createWorkspaceInDb("Test Workspace", "org-test");
-
+  it("refuses to create a workspace without an authenticated user", async () => {
+    getUserSpy.mockResolvedValue({ data: { user: null }, error: null });
+    await expect(createWorkspaceInDb("Test Workspace", "org-test")).rejects.toThrow(
+      "You must be signed in to create a workspace.",
+    );
     expect(rpcSpy).not.toHaveBeenCalled();
-    expect(consoleWarnSpy).toHaveBeenCalledWith(
-      "[createWorkspaceInDb] No authenticated user found; skipping onboarding",
-    );
-    expect(workspaceInsertSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ created_by: null }),
-    );
-
-    consoleWarnSpy.mockRestore();
   });
 
-  it("surfaces onboarding RPC failures to the caller", async () => {
-    rpcSpy.mockResolvedValue({ error: { message: "RPC failed" } });
+  it("surfaces workspace RPC failures to the caller", async () => {
+    rpcSpy.mockResolvedValue({ data: null, error: { message: "RPC failed" } });
 
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     await expect(createWorkspaceInDb("Test Workspace", "org-test")).rejects.toThrow(
-      "Failed to onboard workspace owner: RPC failed",
+      "RPC failed",
     );
 
     expect(consoleErrorSpy).toHaveBeenCalledWith(
-      "[createWorkspaceInDb] Failed to onboard workspace owner:",
+      "[createWorkspaceInDb] create_workspace_in_region failed:",
       { message: "RPC failed" },
     );
 
     consoleErrorSpy.mockRestore();
+  });
+
+  it("reports starter board creation failures instead of returning success-shaped data", async () => {
+    boardInsertSpy.mockReturnValueOnce({
+      select: () => ({
+        single: () => Promise.resolve({ data: null, error: { message: "Board insert failed" } }),
+      }),
+    });
+    await expect(createWorkspaceInDb("Test Workspace", "org-test")).rejects.toThrow(
+      "Workspace created, but its starter board could not be created: Board insert failed",
+    );
   });
 });

@@ -251,7 +251,7 @@ export default function DashboardPage() {
                             </div>
                             <div className="flex-1 min-w-0">
                               <p className="text-sm text-foreground">{item.action}</p>
-                              <p className="text-xs text-muted-foreground">{item.user} &middot; {item.timestamp}</p>
+<p className="text-xs text-muted-foreground">{item.user} {"\u00b7"} {item.timestamp}</p>
                             </div>
                             {virtualItem.index < activity.length - 1 && <Separator />}
                           </div>

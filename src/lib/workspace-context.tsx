@@ -20,7 +20,6 @@ import { toErrorMessage } from "@/lib/utils";
 import { useBootIdSync } from "@/hooks/use-boot-sync";
 import {
   createWorkspaceInDb,
-  createOrganizationInDb,
   renameBoard as renameBoardAction,
   renameWorkspaceInDb,
   deleteWorkspaceInDb,
@@ -28,14 +27,6 @@ import {
   createBoard,
 } from "@/features/boards/engine/actions";
 import { toast } from "sonner";
-
-if (
-  process.env.NODE_ENV === "development" &&
-  process.env.NEXT_PUBLIC_RESET_ON_LOAD === "true"
-) {
-  console.warn("[DEV] Local data reset on startup");
-  clearAllPersisted();
-}
 
 export type ContentItemType = "board" | "doc" | "dashboard" | "folder" | "vibe-app" | "form";
 
@@ -75,8 +66,17 @@ export interface WorkspaceContextValue {
   workspaces: WorkspaceEntry[];
   activeWorkspaceId: string | null;
   activeWorkspace: WorkspaceEntry | null;
+  activeRegionId: string;
+  setActiveRegionId: (id: string) => void;
+  setActiveRegion: (id: string, name?: string) => void;
+  activeRegionName: string;
   switchWorkspace: (id: string) => void;
-  createWorkspace: (name: string) => Promise<WorkspaceEntry>;
+  clearActiveWorkspace: () => void;
+  createWorkspace: (
+    name: string,
+    regionId?: string,
+    parentWorkspaceId?: string | null,
+  ) => Promise<WorkspaceEntry>;
   renameWorkspace: (id: string, name: string) => void;
   renameBoardInState: (boardKey: string, newName: string) => void;
   deleteWorkspace: (id: string) => void;
@@ -160,6 +160,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
   const [activeId, setActiveId] = useState<string | null>(() =>
     loadPersisted("active-workspace", null),
+  );
+  const [activeRegionId, setActiveRegionId] = useState<string>(() =>
+    loadPersisted("active-region", "region-default"),
+  );
+  const [activeRegionName, setActiveRegionName] = useState<string>(() =>
+    loadPersisted("active-region-name", ""),
   );
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [recentWorkspaceIds, setRecentWorkspaceIds] = useState<string[]>(() =>
@@ -483,6 +489,22 @@ try {
     [workspaces, activeId],
   );
 
+  useEffect(() => {
+    savePersisted("active-region", activeRegionId);
+  }, [activeRegionId]);
+
+  useEffect(() => {
+    savePersisted("active-region-name", activeRegionName);
+  }, [activeRegionName]);
+
+  const trackRecentWorkspace = useCallback((id: string) => {
+    setRecentWorkspaceIds((prev) => {
+      const next = [id, ...prev.filter((x) => x !== id)].slice(0, 10);
+      savePersisted("workspace-recent", next);
+      return next;
+    });
+  }, []);
+
   const switchWorkspace = useCallback((id: string) => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -497,12 +519,35 @@ try {
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("workspace:refresh-content"));
     }
+  }, [trackRecentWorkspace]);
+
+  // Used when the selected Region has no workspace: the previous Region's
+  // workspace must not remain active anywhere in the shell.
+  const clearActiveWorkspace = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setActiveId(null);
+    savePersisted("active-workspace", null);
+    publishWorkspaceUpdate({ type: "workspace:switched", payload: { id: null } });
   }, []);
 
-  const createWorkspace = useCallback(async (name: string): Promise<WorkspaceEntry> => {
+  const setActiveRegion = useCallback(
+    (id: string, name?: string) => {
+      setActiveRegionId(id);
+      setActiveRegionName(name ?? "");
+    },
+    [setActiveRegionId, setActiveRegionName],
+  );
+
+  const createWorkspace = useCallback(async (
+    name: string,
+    regionId = activeRegionId,
+    parentWorkspaceId: string | null = null,
+  ): Promise<WorkspaceEntry> => {
     const CREATION_TIMEOUT_MS = 30000;
     setIsCreatingWorkspace(true);
-    console.log(`[workspace] createWorkspace started for: "${name}"`);
 
     const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> => {
       return Promise.race([
@@ -513,54 +558,52 @@ try {
       ]);
     };
 
-    const colors = ["#f97316", "#3b82f6", "#10b981", "#8b5cf6", "#ef4444", "#06b6d4"];
-    const color = colors[Math.floor(Math.random() * colors.length)];
+    const parent = parentWorkspaceId
+      ? workspaces.find((workspace) => workspace.id === parentWorkspaceId)
+      : undefined;
+    const organizationId = parent?.organizationId
+      ?? activeWorkspace?.organizationId
+      ?? workspaces[0]?.organizationId
+      ?? null;
 
-    let orgResult: { organizationId: string; workspace: WorkspaceEntry | null } | null;
+    let workspace: WorkspaceEntry;
     try {
-      console.log(`[workspace] calling createOrganizationInDb for: "${name}"`);
-      orgResult = await withTimeout(createOrganizationInDb(name), CREATION_TIMEOUT_MS, "createOrganizationInDb");
-      console.log(`[workspace] createOrganizationInDb succeeded for: "${name}"`);
+      workspace = await withTimeout(
+        createWorkspaceInDb(name, organizationId, regionId, parentWorkspaceId),
+        CREATION_TIMEOUT_MS,
+        "createWorkspaceInDb",
+      );
     } catch (err) {
       const message = toErrorMessage(err, "Failed to create workspace.");
-      console.error(`[workspace] Failed to create workspace:`, err);
+      console.error("[workspace] Failed to create workspace:", err);
       throw new Error(message);
     } finally {
       setIsCreatingWorkspace(false);
-      console.log(`[workspace] createWorkspace finished for: "${name}"`);
-    }
-    if (!orgResult || !orgResult.workspace) {
-      const reason = !orgResult
-        ? "Failed to create organization."
-        : "Failed to create workspace.";
-      console.error(`[workspace] ${reason}`, orgResult);
-      throw new Error(reason);
     }
 
     const entry: WorkspaceEntry = {
-      id: orgResult.workspace.id,
-      name: orgResult.workspace.name,
-      color,
-      description: orgResult.workspace.description || "",
-      organizationId: orgResult.organizationId,
-      content: orgResult.workspace.content,
+      ...workspace,
+      color: "#666666",
     };
     setWorkspaces((prev) => [...prev, entry]);
     setActiveId(entry.id);
     trackRecentWorkspace(entry.id);
     publishWorkspaceUpdate({ type: "workspace:created", payload: { id: entry.id } });
-    console.log(`[workspace] createWorkspace succeeded: ${entry.id} (${entry.name})`);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("workspace:refresh-content"));
     }
     return entry;
-  }, [pathname, router]);
+  }, [activeRegionId, activeWorkspace?.organizationId, workspaces, trackRecentWorkspace]);
 
   const renameWorkspace = useCallback(async (id: string, name: string) => {
-    setWorkspaces((prev) => prev.map((w) => (w.id === id ? { ...w, name } : w)));
-    publishWorkspaceUpdate({ type: "workspace:renamed", payload: { id, name } });
     try {
-      await renameWorkspaceInDb(id, name);
+      const result = await renameWorkspaceInDb(id, name);
+      if (!result.success) {
+        toast.error(result.error ?? "Failed to rename workspace.");
+        return;
+      }
+      setWorkspaces((prev) => prev.map((w) => (w.id === id ? { ...w, name } : w)));
+      publishWorkspaceUpdate({ type: "workspace:renamed", payload: { id, name } });
     } catch {
       toast.error("Failed to rename workspace.");
     }
@@ -1031,20 +1074,17 @@ try {
     setSidebarCollapsed((c) => !c);
   }, []);
 
-  const trackRecentWorkspace = useCallback((id: string) => {
-    setRecentWorkspaceIds((prev) => {
-      const next = [id, ...prev.filter((x) => x !== id)].slice(0, 10);
-      savePersisted("workspace-recent", next);
-      return next;
-    });
-  }, []);
-
   const value = useMemo(
     () => ({
       workspaces,
       activeWorkspaceId: activeId,
       activeWorkspace,
+      activeRegionId,
+      setActiveRegionId,
+      setActiveRegion,
+      activeRegionName,
       switchWorkspace,
+      clearActiveWorkspace,
       createWorkspace,
       renameWorkspace,
       renameBoardInState,
@@ -1081,7 +1121,12 @@ try {
       workspaces,
       activeId,
       activeWorkspace,
+      activeRegionId,
+      setActiveRegionId,
+      setActiveRegion,
+      activeRegionName,
       switchWorkspace,
+      clearActiveWorkspace,
       createWorkspace,
       renameWorkspace,
       renameBoardInState,

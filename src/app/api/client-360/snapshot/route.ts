@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { assertClient360View } from "@/lib/rbac/guards";
 import { createServiceClient } from "@/lib/supabase/server";
 import { getUserOrganizationId } from "@/lib/organization";
+import { resolveAccessibleBoardScope } from "@/lib/workspace-scope-server";
 import { checkAndRefreshSnapshotIfNeeded } from "@/features/client-360/daily-activity-service";
 
 const MAX_RANGE_DAYS = 180;
@@ -63,6 +64,7 @@ export async function GET(request: NextRequest) {
   }
 
   const supabase = await createServiceClient();
+  const { boardIds } = await resolveAccessibleBoardScope();
 
   // Ensure the materialized snapshot is fresh before querying it.
   await checkAndRefreshSnapshotIfNeeded(supabase);
@@ -71,6 +73,7 @@ export async function GET(request: NextRequest) {
     .from("client_360_daily_snapshot")
     .select("job_date, client_id, volume, board_id, record_id")
     .eq("organization_id", organizationId)
+    .in("board_id", boardIds)
     .gte("job_date", startStr)
     .lte("job_date", endStr);
 
@@ -105,10 +108,10 @@ export async function GET(request: NextRequest) {
   const totalVolume = snapshots.reduce((sum, s) => sum + (s.volume || 1), 0);
 
   const clientVolumeMap = new Map<string, { client_id: string; client_name: string; volume: number }>();
-  const boardIds = new Set<string>();
+  const touchedBoardIds = new Set<string>();
 
   for (const s of snapshots) {
-    boardIds.add(s.board_id);
+    touchedBoardIds.add(s.board_id);
     if (s.client_id) {
       const existing = clientVolumeMap.get(s.client_id);
       if (existing) {
@@ -168,17 +171,17 @@ export async function GET(request: NextRequest) {
   }
 
   let unmappedBoards = 0;
-  if (boardIds.size > 0) {
-    const boardIdsArray = Array.from(boardIds);
+  if (touchedBoardIds.size > 0) {
+    const touchedBoardIdsArray = Array.from(touchedBoardIds);
     const { data: mappings } = await supabase
       .from("client_360_field_mappings")
       .select("board_id")
-      .in("board_id", boardIdsArray)
+      .in("board_id", touchedBoardIdsArray)
       .eq("field_type", "job_date")
       .eq("organization_id", organizationId);
 
     const mappedBoardIds = new Set(mappings?.map((m) => m.board_id) || []);
-    for (const bid of boardIdsArray) {
+    for (const bid of touchedBoardIdsArray) {
       if (!mappedBoardIds.has(bid)) {
         unmappedBoards++;
       }
@@ -190,7 +193,7 @@ export async function GET(request: NextRequest) {
     end: endStr,
     total_jobs: totalVolume,
     clients_active: clientVolumeMap.size,
-    boards_touched: boardIds.size,
+    boards_touched: touchedBoardIds.size,
     clients: clientsArray,
     daily_breakdown: dailyBreakdown,
     unmapped_boards: unmappedBoards,

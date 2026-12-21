@@ -3,7 +3,6 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 
 import { createClient, createServiceClient } from "@/lib/supabase/server";
-import { isOwnerEmail } from "@/lib/board-access";
 
 interface CellValueMatch {
   record_id: string;
@@ -41,47 +40,29 @@ export async function GET(_request: NextRequest) {
   if (userDisplayName) matchTokens.add(userDisplayName);
 
   try {
-    const svc = await createServiceClient();
-
-    let workspaceIds: string[];
-
-    if (isOwnerEmail(userEmail)) {
-      // Owner sees all workspaces
-      const { data: allWs, error: wsErr } = await svc
-        .from("workspaces")
-        .select("id")
-        .order("name");
-
-      if (wsErr) {
-        console.error("[my-work] workspaces error:", wsErr);
-        return NextResponse.json(
-          { success: false, error: "Failed to fetch workspaces", details: wsErr.message },
-          { status: 500 },
-        );
-      }
-      workspaceIds = (allWs ?? []).map((ws) => ws.id);
-    } else {
-      const { data: memberships } = await supabase
-        .from("workspace_members")
-        .select("workspace_id")
-        .eq("user_id", userId);
-
-      if (!memberships || memberships.length === 0) {
-        return NextResponse.json([]);
-      }
-      workspaceIds = memberships.map((m) => m.workspace_id);
+    const { data: accessibleBoards, error: accessError } = await supabase.rpc(
+      "get_my_boards",
+    );
+    if (accessError) {
+      console.error("[my-work] get_my_boards failed:", accessError.message);
+      return NextResponse.json(
+        { success: false, error: "Failed to verify board access", details: accessError.message },
+        { status: 500 },
+      );
     }
 
-    if (workspaceIds.length === 0) {
+    const boardIds = ((accessibleBoards ?? []) as Array<{ id: string }>).map((board) => board.id);
+    if (boardIds.length === 0) {
       return NextResponse.json([]);
     }
 
+    const svc = await createServiceClient();
     // Get all boards in the user's workspaces (archived boards
     // are soft-deleted and must not appear here)
     const { data: boards, error: boardsErr } = await svc
       .from("boards")
       .select("id, name, slug, workspace_id, updated_at")
-      .in("workspace_id", workspaceIds)
+      .in("id", boardIds)
       .neq("status", "archived")
       .order("updated_at", { ascending: false });
 
@@ -90,7 +71,7 @@ export async function GET(_request: NextRequest) {
       return NextResponse.json([]);
     }
 
-    const boardIds = boards.map((b) => b.id);
+    const allBoardIds = boards.map((b) => b.id);
     const boardMap = new Map(boards.map((b) => [b.id, b]));
 
     // Get workspace names
@@ -102,7 +83,7 @@ export async function GET(_request: NextRequest) {
     const { data: columns, error: colErr } = await svc
       .from("columns")
       .select("id, board_id, key, label, type")
-      .in("board_id", boardIds)
+      .in("board_id", allBoardIds)
       .is("group_id", null)
       .in("type", ["person", "text", "long_text"]);
 

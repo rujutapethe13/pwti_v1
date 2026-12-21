@@ -17,6 +17,19 @@ type SortDirection = "asc" | "desc";
 
 const PAGE_SIZE = 25;
 
+interface SortIconProps {
+  field: SortField;
+  sortField: SortField;
+  sortDirection: SortDirection;
+}
+
+function SortIcon({ field, sortField, sortDirection }: SortIconProps) {
+  if (sortField !== field) return <ArrowUpDown className="h-3.5 w-3.5 opacity-40" />;
+  return sortDirection === "asc"
+    ? <ArrowUp className="h-3.5 w-3.5" />
+    : <ArrowDown className="h-3.5 w-3.5" />;
+}
+
 export function ClientSearchTable({ rows }: ClientSearchTableProps) {
   const router = useRouter();
   const [sortField, setSortField] = useState<SortField>("date");
@@ -76,13 +89,6 @@ export function ClientSearchTable({ rows }: ClientSearchTableProps) {
     router.push(`/${row.boardId}`);
   };
 
-  const SortIcon = ({ field }: { field: SortField }) => {
-    if (sortField !== field) return <ArrowUpDown className="h-3.5 w-3.5 opacity-40" />;
-    return sortDirection === "asc"
-      ? <ArrowUp className="h-3.5 w-3.5" />
-      : <ArrowDown className="h-3.5 w-3.5" />;
-  };
-
   return (
     <div className="space-y-3">
       <div className="rounded-md border">
@@ -91,37 +97,37 @@ export function ClientSearchTable({ rows }: ClientSearchTableProps) {
             <TableRow className="hover:bg-transparent">
               <TableHead className="w-[180px]">
                 <button onClick={() => handleSort("clientName")} className="flex items-center gap-1 font-medium">
-                  Client <SortIcon field="clientName" />
+                  Client <SortIcon field="clientName" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
               <TableHead>
                 <button onClick={() => handleSort("jobType")} className="flex items-center gap-1 font-medium">
-                  Job Type <SortIcon field="jobType" />
+                  Job Type <SortIcon field="jobType" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
               <TableHead>
                 <button onClick={() => handleSort("status")} className="flex items-center gap-1 font-medium">
-                  Status <SortIcon field="status" />
+                  Status <SortIcon field="status" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
               <TableHead>
                 <button onClick={() => handleSort("date")} className="flex items-center gap-1 font-medium">
-                  Date <SortIcon field="date" />
+                  Date <SortIcon field="date" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
               <TableHead>
                 <button onClick={() => handleSort("dueDate")} className="flex items-center gap-1 font-medium">
-                  Due Date <SortIcon field="dueDate" />
+                  Due Date <SortIcon field="dueDate" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
               <TableHead>
                 <button onClick={() => handleSort("assignedTo")} className="flex items-center gap-1 font-medium">
-                  Assigned To <SortIcon field="assignedTo" />
+                  Assigned To <SortIcon field="assignedTo" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
               <TableHead>
                 <button onClick={() => handleSort("boardName")} className="flex items-center gap-1 font-medium">
-                  Board <SortIcon field="boardName" />
+                  Board <SortIcon field="boardName" sortField={sortField} sortDirection={sortDirection} />
                 </button>
               </TableHead>
               <TableHead className="w-[40px]" />

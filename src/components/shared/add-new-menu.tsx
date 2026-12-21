@@ -414,7 +414,7 @@ export function AddNewMenu() {
       <DropdownMenu open={open} onOpenChange={setOpen}>
         <DropdownMenuTrigger asChild>
           <button
-            className="flex size-7 items-center justify-center rounded-md transition-colors hover:bg-accent"
+            className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             aria-label="Add new"
           >
             <Plus className="size-4" aria-hidden="true" />

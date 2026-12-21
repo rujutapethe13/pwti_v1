@@ -1,0 +1,65 @@
+src/app/(app)/workspaces/[id]/overview/page.tsx(54,8): error TS2741: Property 'error' is missing in type '{ workspace: { id: string; name: string; slug: string; role: string; }; }' but required in type 'SectionProps'.
+src/app/(app)/workspaces/[id]/overview/page.tsx(75,8): error TS2741: Property 'error' is missing in type '{ totalPending: number; }' but required in type 'SectionProps'.
+src/app/(app)/workspaces/[id]/overview/page.tsx(83,14): error TS2741: Property 'error' is missing in type '{ boards: OverviewBoard[]; }' but required in type 'SectionProps'.
+src/app/(app)/workspaces/[id]/overview/page.tsx(92,14): error TS2741: Property 'error' is missing in type '{ members: OverviewMember[]; }' but required in type 'SectionProps'.
+src/app/(app)/workspaces/[id]/overview/page.tsx(102,14): error TS2741: Property 'error' is missing in type '{ activity: OverviewActivity[]; }' but required in type 'SectionProps'.
+src/app/api/attachments/upload/route.ts(72,30): error TS2339: Property 'code' does not exist on type 'StorageError'.
+src/app/api/client-360/snapshot/route.ts(67,11): error TS2451: Cannot redeclare block-scoped variable 'boardIds'.
+src/app/api/client-360/snapshot/route.ts(111,9): error TS2451: Cannot redeclare block-scoped variable 'boardIds'.
+src/app/api/client-360/snapshot/route.ts(114,14): error TS2339: Property 'add' does not exist on type 'string[]'.
+src/app/api/client-360/snapshot/route.ts(174,16): error TS2339: Property 'size' does not exist on type 'string[]'.
+src/app/api/client-360/snapshot/route.ts(196,30): error TS2339: Property 'size' does not exist on type 'string[]'.
+src/app/api/my-work/route.ts(54,11): error TS2451: Cannot redeclare block-scoped variable 'boardIds'.
+src/app/api/my-work/route.ts(74,11): error TS2451: Cannot redeclare block-scoped variable 'boardIds'.
+src/app/api/triggers/route.ts(27,41): error TS2345: Argument of type '{ name: any; description: any; enabled: boolean; scopeMode: any; scopeWorkspaces: any; scopeBoards: any; runMode: any; conditions: any; actions: any; emailSettings: { enabled: boolean; toType: any; to: any; ... 5 more ...; frequencyHours: number; }; }' is not assignable to parameter of type 'Omit<Trigger, "id" | "createdAt" | "updatedAt"> & { id?: string | undefined; }'.
+  Property 'runCount' is missing in type '{ name: any; description: any; enabled: boolean; scopeMode: any; scopeWorkspaces: any; scopeBoards: any; runMode: any; conditions: any; actions: any; emailSettings: { enabled: boolean; toType: any; to: any; ... 5 more ...; frequencyHours: number; }; }' but required in type 'Omit<Trigger, "id" | "createdAt" | "updatedAt">'.
+src/components/triggers/manual-trigger-button.tsx(66,9): error TS2304: Cannot find name 'toast'.
+src/components/triggers/manual-trigger-button.tsx(69,9): error TS2304: Cannot find name 'toast'.
+src/components/triggers/manual-trigger-button.tsx(72,7): error TS2304: Cannot find name 'toast'.
+src/components/triggers/trigger-editor.tsx(220,58): error TS2322: Type 'string' is not assignable to type 'TriggerRunMode'.
+src/components/triggers/trigger-editor.tsx(240,16): error TS2304: Cannot find name 'CardDescription'.
+src/components/triggers/trigger-editor.tsx(240,71): error TS2304: Cannot find name 'CardDescription'.
+src/components/triggers/trigger-editor.tsx(270,21): error TS2322: Type 'string[]' is not assignable to type 'string'.
+src/components/triggers/trigger-editor.tsx(293,16): error TS2304: Cannot find name 'CardDescription'.
+src/components/triggers/trigger-editor.tsx(293,83): error TS2304: Cannot find name 'CardDescription'.
+src/components/triggers/trigger-editor.tsx(300,60): error TS2322: Type 'string' is not assignable to type '"AND" | "OR"'.
+src/components/triggers/trigger-editor.tsx(301,19): error TS2322: Type '{ children: Element[]; value: "AND" | "OR"; onValueChange: (v: string) => void; className: string; }' is not assignable to type 'IntrinsicAttributes & SelectProps'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & SelectProps'.
+src/components/triggers/trigger-editor.tsx(313,23): error TS2322: Type '{ children: Element[]; value: any; onValueChange: (v: string) => void; className: string; }' is not assignable to type 'IntrinsicAttributes & SelectProps'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & SelectProps'.
+src/components/triggers/trigger-editor.tsx(338,23): error TS2322: Type '{ children: Element[]; value: any; onValueChange: (v: string) => void; className: string; }' is not assignable to type 'IntrinsicAttributes & SelectProps'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & SelectProps'.
+src/components/triggers/trigger-editor.tsx(400,27): error TS2322: Type '{ config: { toType: string; to: string[]; toField: string; cc: string[]; subject: string; body: string; format: EmailFormat; frequencyHours: number; }; id: string; type: string; enabled: boolean; label: string; }[]' is not assignable to type '{ id: string; type: string; enabled: boolean; label: string; config: { toType: "field" | "static"; to: string[]; toField: string; cc: string[]; subject: string; body: string; format: EmailFormat; frequencyHours: number; }; }[]'.
+  Type '{ config: { toType: string; to: string[]; toField: string; cc: string[]; subject: string; body: string; format: EmailFormat; frequencyHours: number; }; id: string; type: string; enabled: boolean; label: string; }' is not assignable to type '{ id: string; type: string; enabled: boolean; label: string; config: { toType: "field" | "static"; to: string[]; toField: string; cc: string[]; subject: string; body: string; format: EmailFormat; frequencyHours: number; }; }'.
+    The types of 'config.toType' are incompatible between these types.
+      Type 'string' is not assignable to type '"field" | "static"'.
+src/components/triggers/trigger-editor.tsx(405,23): error TS2322: Type '{ children: Element[]; value: "field" | "static"; onValueChange: (v: string) => void; className: string; }' is not assignable to type 'IntrinsicAttributes & SelectProps'.
+  Property 'className' does not exist on type 'IntrinsicAttributes & SelectProps'.
+src/components/triggers/trigger-editor.tsx(508,27): error TS2322: Type '{ config: { format: string; toType: "field" | "static"; to: string[]; toField: string; cc: string[]; subject: string; body: string; frequencyHours: number; }; id: string; type: string; enabled: boolean; label: string; }[]' is not assignable to type '{ id: string; type: string; enabled: boolean; label: string; config: { toType: "field" | "static"; to: string[]; toField: string; cc: string[]; subject: string; body: string; format: EmailFormat; frequencyHours: number; }; }[]'.
+  Type '{ config: { format: string; toType: "field" | "static"; to: string[]; toField: string; cc: string[]; subject: string; body: string; frequencyHours: number; }; id: string; type: string; enabled: boolean; label: string; }' is not assignable to type '{ id: string; type: string; enabled: boolean; label: string; config: { toType: "field" | "static"; to: string[]; toField: string; cc: string[]; subject: string; body: string; format: EmailFormat; frequencyHours: number; }; }'.
+    The types of 'config.format' are incompatible between these types.
+      Type 'string' is not assignable to type 'EmailFormat'.
+src/components/triggers/triggers-screen.tsx(204,30): error TS2304: Cannot find name 'Copy2'.
+src/features/automations/automation-center-modal.tsx(546,9): error TS2322: Type '"Payments & Finance"' is not assignable to type 'AutomationCategory'.
+src/features/automations/board-automation-executor.ts(128,7): error TS2367: This comparison appears to be unintentional because the types '"status_change" | "item_created" | "item_moved_group" | "item_archived_deleted" | "person_assigned" | "date_arrives" | "recurring_schedule" | "subitem_event" | "comment_posted" | "button_clicked" | "dependency_change" | "date_inputted" | "payment_overdue"' and '"value_change"' have no overlap.
+src/features/client-360/daily-activity-action.ts(65,26): error TS2304: Cannot find name 'ActivityTasksResponse'.
+src/features/client-360/daily-activity-action.ts(69,24): error TS2552: Cannot find name 'fetchActivityTasks'. Did you mean 'fetchActivity'?
+src/features/client-360/daily-activity-service.ts(660,9): error TS2451: Cannot redeclare block-scoped variable 'boardIds'.
+src/features/client-360/daily-activity-service.ts(746,9): error TS2451: Cannot redeclare block-scoped variable 'boardIds'.
+src/features/client-360/daily-activity-view.tsx(121,46): error TS2304: Cannot find name 'ActivityTasksResponse'.
+src/features/client-360/daily-activity-view.tsx(265,8): error TS7006: Parameter 'd' implicitly has an 'any' type.
+src/features/client-360/daily-activity-view.tsx(326,45): error TS7006: Parameter 'd' implicitly has an 'any' type.
+src/features/client-360/daily-activity-view.tsx(347,32): error TS7006: Parameter 'day' implicitly has an 'any' type.
+src/features/client-360/daily-activity-view.tsx(377,45): error TS7006: Parameter 'it' implicitly has an 'any' type.
+src/features/client-360/daily-activity-view.tsx(452,56): error TS7006: Parameter 'd' implicitly has an 'any' type.
+src/features/client-360/daily-activity-view.tsx(546,29): error TS7006: Parameter 'day' implicitly has an 'any' type.
+src/features/client-360/daily-activity-view.tsx(1169,15): error TS2322: Type '{ data: any; selectedDate: string; mode: ActivityMode; card: ActiveKpiCard; defaultOnlyMine: boolean; onClose: () => void; }' is not assignable to type 'IntrinsicAttributes & { data: ActivityData; selectedDate: string; mode: "received" | "due"; card: string; }'.
+  Property 'defaultOnlyMine' does not exist on type 'IntrinsicAttributes & { data: ActivityData; selectedDate: string; mode: "received" | "due"; card: string; }'.
+src/features/client-360/daily-activity-view.tsx(1276,53): error TS7006: Parameter 'd' implicitly has an 'any' type.
+src/features/client-360/daily-activity-view.tsx(1286,26): error TS7006: Parameter 'd' implicitly has an 'any' type.
+src/features/client-360/daily-activity-view.tsx(1329,30): error TS7006: Parameter 'd' implicitly has an 'any' type.
+src/features/triggers/engine.ts(238,89): error TS2353: Object literal may only specify known properties, and 'text' does not exist in type 'SendEmailInput'.
+src/features/triggers/engine.ts(456,169): error TS2353: Object literal may only specify known properties, and 'text' does not exist in type 'SendEmailInput'.
+src/tests/unit/automations-and-overdue.test.ts(260,13): error TS2352: Conversion of type 'PaymentJobItem | undefined' to type 'Record<string, unknown>' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.
+  Type 'PaymentJobItem' is not comparable to type 'Record<string, unknown>'.
+    Index signature for type 'string' is missing in type 'PaymentJobItem'.

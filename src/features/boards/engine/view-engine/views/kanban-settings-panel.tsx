@@ -109,23 +109,30 @@ export function KanbanSettingsPanel({
     });
   };
 
-  const handleCardFieldToggle = (columnId: string) => {
-    const newFields = settings.cardFields.includes(columnId)
-      ? settings.cardFields.filter((id) => id !== columnId)
-      : [...settings.cardFields, columnId];
-    onSettingsChange({ cardFields: newFields });
-  };
+  const handleCardFieldToggle = useCallback((columnId: string) => {
+    onSettingsChange({
+      cardFields: settings.cardFields.includes(columnId)
+        ? settings.cardFields.filter((id) => id !== columnId)
+        : [...settings.cardFields, columnId],
+    });
+  }, [settings.cardFields, onSettingsChange]);
 
-  const handleCardFieldRemove = (columnId: string) => {
-    onSettingsChange({ cardFields: settings.cardFields.filter((id) => id !== columnId) });
-  };
+  const handleCardFieldRemove = useCallback((columnId: string) => {
+    onSettingsChange({
+      cardFields: settings.cardFields.filter((id) => id !== columnId),
+    });
+  }, [settings.cardFields, onSettingsChange]);
 
-  const handleCardFieldReorder = (fromIndex: number, toIndex: number) => {
-    const newFields = [...settings.cardFields];
-    const [moved] = newFields.splice(fromIndex, 1);
-    newFields.splice(toIndex, 0, moved);
-    onSettingsChange({ cardFields: newFields });
-  };
+  const handleCardFieldReorder = useCallback((fromIndex: number, toIndex: number) => {
+    onSettingsChange({
+      cardFields: (() => {
+        const newFields = [...settings.cardFields];
+        const [moved] = newFields.splice(fromIndex, 1);
+        newFields.splice(toIndex, 0, moved);
+        return newFields;
+      })(),
+    });
+  }, [settings.cardFields, onSettingsChange]);
 
   // ── Drag-and-drop state ──────────────────────────────────
   const [draggedColId, setDraggedColId] = useState<string | null>(null);

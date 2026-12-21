@@ -31,13 +31,16 @@ function ItemIcon({ item }: { item: ContentItem }) {
 
 export function ManageWorkspaceTable() {
   const { activeWorkspace, updateBoardFavorite } = useWorkspace();
-  const content = activeWorkspace?.content ?? [];
 
   const sortedContent = useMemo(
-    () => [...content].sort((a, b) => a.name.localeCompare(b.name)),
-    [content],
+    () => {
+      const content = activeWorkspace?.content ?? [];
+      return [...content].sort((a, b) => a.name.localeCompare(b.name));
+    },
+    [activeWorkspace?.content],
   );
 
+  const content = activeWorkspace?.content ?? [];
   if (content.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center rounded-lg border py-16 text-center">

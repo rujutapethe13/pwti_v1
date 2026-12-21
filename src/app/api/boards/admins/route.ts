@@ -205,11 +205,11 @@ export async function DELETE(request: NextRequest) {
     );
   }
 
-  // Only the workspace owner can remove admins
-  const owner = await isOwner(user.id);
-  if (!owner) {
+  const authorized = (await isOwner(user.id)) ||
+    (await canManageWorkspace(user.id, workspace_id));
+  if (!authorized) {
     return NextResponse.json(
-      { success: false, error: "Only the workspace owner can remove board admins" },
+      { success: false, error: "Only workspace or Region administrators can remove board admins" },
       { status: 403 },
     );
   }

@@ -3,7 +3,6 @@ import "server-only";
 import { cookies } from "next/headers";
 import { createServiceClient } from "@/lib/supabase/server";
 import { createClient } from "@/lib/supabase/server";
-import { OWNER_EMAIL } from "@/lib/board-access";
 
 import type { DemoBoardPageData } from "./demo-data";
 import type { BoardDefinition, BoardRecord, ColumnDefinition, ColumnValue, BoardView, Group, BoardRole, CellChangeMetadata } from "./types";
@@ -473,13 +472,9 @@ export async function upsertBoardCellValues(boardId: string, organizationId: str
 export async function checkBoardAccessBySlug(
   boardSlug: string,
 ): Promise<{ allowed: boolean; reason?: string }> {
-  const anonClient = await createClient(await cookies());
-
-  const {
-    data: { user },
-  } = await anonClient.auth.getUser();
-
-  if (!user) {
+  const client = await createClient(await cookies());
+  const { data: authData, error: authError } = await client.auth.getUser();
+  if (authError || !authData.user) {
     return { allowed: false, reason: "authentication_required" };
   }
 
@@ -487,7 +482,7 @@ export async function checkBoardAccessBySlug(
 
   const { data: boardRow, error: boardError } = await svc
     .from("boards")
-    .select("id, workspace_id, is_restricted")
+    .select("id")
     .eq("slug", boardSlug)
     .maybeSingle();
 
@@ -495,45 +490,17 @@ export async function checkBoardAccessBySlug(
     return { allowed: false, reason: "not_found" };
   }
 
-  // The owner always has access everywhere. Read the one shared constant so
-  // this check cannot drift from the one in board-access.ts.
-  const userEmail = (user.email ?? "").toLowerCase();
-  if (userEmail === OWNER_EMAIL.toLowerCase()) {
-    return { allowed: true };
+  const { data: allowed, error: accessError } = await client.rpc("can_view_board", {
+    p_board_id: boardRow.id,
+  });
+  if (accessError) {
+    console.error("[checkBoardAccessBySlug] can_view_board failed:", accessError.message);
+    return { allowed: false, reason: "access_check_failed" };
   }
 
-  // Open by default — non-restricted boards are accessible to all workspace members
-  if (!boardRow.is_restricted) {
-    return { allowed: true };
-  }
-
-  // Restricted board: check for admin status or explicit override
-  // Admins can be configured via board_admins table
-  const { data: adminRow } = await svc
-    .from("board_admins")
-    .select("role")
-    .eq("workspace_id", boardRow.workspace_id)
-    .eq("user_id", user.id)
-    .in("role", ["owner", "admin"])
-    .maybeSingle();
-
-  if (adminRow) {
-    return { allowed: true };
-  }
-
-  // Check for explicit access grant
-  const { data: overrideRow } = await svc
-    .from("board_access_overrides")
-    .select("access")
-    .eq("board_id", boardRow.id)
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (overrideRow?.access === "granted") {
-    return { allowed: true };
-  }
-
-  return { allowed: false, reason: "access_denied" };
+  return allowed === true
+    ? { allowed: true }
+    : { allowed: false, reason: "access_denied" };
 }
 
 /**

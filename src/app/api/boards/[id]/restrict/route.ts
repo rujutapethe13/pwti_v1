@@ -91,6 +91,17 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id: boardId } = await params;
+  const supabase = await createClient(await cookies());
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  if (authError || !authData.user) {
+    return NextResponse.json({ success: false, error: "Authentication required" }, { status: 401 });
+  }
+  const { data: canView, error: accessError } = await supabase.rpc("can_view_board", {
+    p_board_id: boardId,
+  });
+  if (accessError || canView !== true) {
+    return NextResponse.json({ success: false, error: "Board not found" }, { status: 404 });
+  }
   const restricted = await isBoardRestricted(boardId);
   return NextResponse.json({ board_id: boardId, is_restricted: restricted });
 }

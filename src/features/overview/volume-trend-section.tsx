@@ -43,7 +43,7 @@ const METRICS: ReadonlyArray<{
   { id: "completed", label: "Completed (uploaded)", shortLabel: "Completed" },
 ];
 
-/** How each bucket size is described in the UI â€” never inferred from the label. */
+/** How each bucket size is described in the UI — never inferred from the label. */
 const GRANULARITY_COPY: Record<VolumeGranularity, string> = {
   day: "daily buckets",
   week: "weekly buckets",
@@ -86,7 +86,7 @@ function fullBucketLabel(key: string, fallback: string): string {
 }
 
 interface ChartDatum {
-  /** Unique bucket key â€” the x-axis identity, since labels repeat across a range. */
+/** Unique bucket key — the x-axis identity, since labels repeat across a range. */
   key: string;
   /** Short label for the axis tick, e.g. "Thu" or "Sep 21". */
   axisLabel: string;
@@ -118,7 +118,7 @@ function TrendTooltip({
     <div className="border-border bg-card rounded-lg border px-3 py-2 text-xs shadow-md">
       <p className="text-foreground font-medium">
         {point.fullLabel}
-        {point.isToday ? " Â· today" : ""}
+        {point.isToday ? " · today" : ""}
       </p>
       <p className="text-muted-foreground mt-0.5">
         {metricLabel}:{" "}
@@ -176,13 +176,13 @@ interface VolumeTrendSectionProps {
  * The default metric is jobs *received*: it is the one every board can answer,
  * because it only needs a job-date column. Jobs *completed* needs a real
  * completion-date column, so the toggle that switches to it is rendered only when
- * the server reports at least one board maps one â€” otherwise the chart would show
+* the server reports at least one board maps one — otherwise the chart would show
  * a flat zero line that reads as "nothing got done" when it really means "this
  * workspace does not record completion dates".
  *
  * Bucketing follows the window: daily up to a month, weekly to four months,
  * monthly beyond, so a year never tries to draw 365 points. "Today" is marked
- * only when the buckets are days and today falls inside the window â€” on a weekly
+* only when the buckets are days and today falls inside the window — on a weekly
  * or monthly axis there is no single day to point at.
  *
  * Data comes from `/api/overview/volume-trend`, which groups real snapshot rows
@@ -305,8 +305,8 @@ export function VolumeTrendSection({
           </h2>
           <p className="text-muted-foreground mt-1 text-xs">
             {isLoading || !data
-              ? `Loading ${metricLabel.toLowerCase()} Â· ${rangeLabel}`
-              : `${formatTotal(total)} ${activeMetric === "received" ? "received" : "completed"} Â· ${rangeLabel} Â· ${copy}`}
+              ? `Loading ${metricLabel.toLowerCase()} · ${rangeLabel}`
+              : `${formatTotal(total)} ${activeMetric === "received" ? "received" : "completed"} · ${rangeLabel} · ${copy}`}
           </p>
         </div>
 
@@ -478,5 +478,3 @@ export function VolumeTrendSection({
     </Card>
   );
 }
-
-
